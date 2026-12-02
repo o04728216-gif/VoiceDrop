@@ -460,41 +460,40 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
   return (
     <div className="space-y-6 max-w-5xl mx-auto">
       {/* Top Banner */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 lg:p-6 shadow-sm">
+      <div className="bg-deep-teal-card border border-teal-line rounded-2xl p-5 lg:p-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <div className="flex items-center gap-2 mb-1">
-              <div className="w-2.5 h-2.5 rounded-full bg-indigo-400"></div>
-              <h2 className="text-base font-bold text-white tracking-tight">
+              <h2 className="text-base font-bold text-ice-white tracking-tight">
                 Multi-Carrier PSTN Telephony Configuration
               </h2>
             </div>
-            <p className="text-xs text-slate-400 max-w-2xl leading-relaxed">
-              Connect <strong>Twilio</strong>, <strong>Plivo</strong>, <strong>Telnyx</strong>, <strong>SignalWire</strong>, or <strong>Fonoster</strong> to dispatch real cellular calls. You can store credentials for all five carriers and toggle the active dispatcher at any time.
+            <p className="text-xs text-muted-mist max-w-2xl leading-relaxed">
+              Connect <strong className="text-cream">Twilio</strong>, <strong className="text-cream">Plivo</strong>, <strong className="text-cream">Telnyx</strong>, <strong className="text-cream">SignalWire</strong>, or <strong className="text-cream">Fonoster</strong> to dispatch real cellular calls. You can store credentials for all five carriers and toggle the active dispatcher at any time.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             {deviceLabel && (
               <span
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-mono font-semibold bg-emerald-500/10 text-emerald-300 border border-emerald-500/30"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-mono font-semibold bg-aurora/10 text-aurora border border-aurora/30"
                 title="API credentials and call recordings are strictly isolated to this device session"
               >
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                <ShieldCheck className="w-3.5 h-3.5 text-aurora" />
                 <span>Device: {deviceLabel}</span>
               </span>
             )}
-            <span className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-indigo-500/10 text-indigo-300 border border-indigo-500/30">
-              <Zap className="w-3.5 h-3.5 text-indigo-400" />
+            <span className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-petrol/45 text-custard border border-petrol-bright/50">
+              <Zap className="w-3.5 h-3.5 text-signal-orange-soft" />
               <span>Active: {currentSelectedCarrier.toUpperCase()}</span>
             </span>
           </div>
         </div>
 
         {/* Per-Device Session Isolation Notice & Wipe/Rotate Control */}
-        <div className="mt-4 pt-3.5 border-t border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <p className="text-[11px] text-slate-400">
-            <strong className="text-emerald-300">Private Device Session:</strong> Your carrier API keys, call history, and audio recordings belong exclusively to this browser/device and never appear on any other user&apos;s device.
+        <div className="mt-4 pt-3.5 border-t border-teal-line flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <p className="text-[11px] text-muted-mist">
+            <strong className="text-aurora">Private Device Session:</strong> Your carrier API keys, call history, and audio recordings belong exclusively to this browser/device and never appear on any other user&apos;s device.
           </p>
 
           {onResetDeviceSession && (
@@ -503,7 +502,7 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setConfirmResetOpen(true)}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-950 hover:bg-rose-950/50 text-slate-300 hover:text-rose-300 border border-slate-700 hover:border-rose-500/40 text-xs font-medium transition-colors cursor-pointer"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-tuxedo hover:bg-bordeaux/25 text-cream hover:text-bordeaux-light border border-teal-line hover:border-bordeaux-light/45 text-xs font-medium transition-colors cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>New Isolated Session / Wipe Keys</span>
@@ -518,14 +517,14 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
                       setSavedSuccess('Created fresh isolated device session and wiped saved API keys.');
                       setTimeout(() => setSavedSuccess(null), 3000);
                     }}
-                    className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer"
+                    className="px-2.5 py-1.5 rounded-lg bg-bordeaux hover:bg-bordeaux-hover text-ice-white text-xs font-bold cursor-pointer"
                   >
                     Confirm Wipe &amp; Rotate
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmResetOpen(false)}
-                    className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs cursor-pointer"
+                    className="px-2.5 py-1.5 rounded-lg bg-deep-teal hover:bg-deep-teal-hover text-cream border border-teal-line text-xs cursor-pointer"
                   >
                     Cancel
                   </button>
@@ -548,24 +547,24 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
               key={carrier.id}
               type="button"
               onClick={() => setActiveCarrierTab(carrier.id)}
-              className={`p-3 rounded-xl border text-left transition-all relative ${
+              className={`p-3 rounded-xl border text-left transition-all relative cursor-pointer ${
                 isSelected
-                  ? 'bg-slate-900 border-indigo-500 shadow-md ring-1 ring-indigo-500/40'
-                  : 'bg-slate-950/80 border-slate-800 hover:border-slate-700 hover:bg-slate-900/60'
+                  ? 'bg-petrol/50 border-signal-orange ring-1 ring-signal-orange/40'
+                  : 'bg-tuxedo border-teal-line hover:border-teal-line-strong hover:bg-deep-teal'
               }`}
             >
               <div className="flex items-center justify-between mb-1.5">
-                <span className="text-xs font-bold text-white">{carrier.name}</span>
+                <span className="text-xs font-bold text-ice-white">{carrier.name}</span>
                 {isLiveCarrier && (
-                  <span className="w-2 h-2 rounded-full bg-emerald-400" title="Active Carrier"></span>
+                  <span className="w-2 h-2 rounded-full bg-aurora" title="Active Carrier"></span>
                 )}
               </div>
-              <div className="text-[10px] text-slate-400 font-mono mb-1">{carrier.badge}</div>
+              <div className="text-[10px] text-custard/80 font-mono mb-1">{carrier.badge}</div>
               <div className="flex items-center gap-1 text-[10px]">
                 {isConfigured ? (
-                  <span className="text-emerald-400 font-medium">Configured</span>
+                  <span className="text-aurora font-medium">Configured</span>
                 ) : (
-                  <span className="text-slate-500">Not set</span>
+                  <span className="text-subtle-teal">Not set</span>
                 )}
               </div>
             </button>
@@ -576,20 +575,20 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
       {/* Main Carrier Configuration Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Credentials Form (7 cols) */}
-        <div className="lg:col-span-7 bg-slate-900 border border-slate-800 rounded-2xl p-5 lg:p-6 shadow-sm">
-          <div className="flex items-center justify-between mb-4 pb-3 border-b border-slate-800">
+        <div className="lg:col-span-7 bg-deep-teal-card border border-teal-line rounded-2xl p-5 lg:p-6">
+          <div className="flex items-center justify-between mb-4 pb-3 border-b border-teal-line">
             <div className="flex items-center gap-2.5">
-              <div className="p-2 rounded-lg bg-indigo-500/10 border border-indigo-500/20 text-indigo-400">
+              <div className="p-2 rounded-lg bg-petrol/45 border border-petrol-bright/50 text-signal-orange-soft">
                 <Key className="w-4 h-4" />
               </div>
               <div>
-                <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                <h3 className="text-sm font-bold text-ice-white flex items-center gap-2">
                   <span>{currentTabMeta.name} API Credentials</span>
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300">
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-tuxedo text-custard border border-teal-line">
                     {currentTabMeta.badge}
                   </span>
                 </h3>
-                <p className="text-[11px] text-slate-400 mt-0.5">{currentTabMeta.description}</p>
+                <p className="text-[11px] text-muted-mist mt-0.5">{currentTabMeta.description}</p>
               </div>
             </div>
 
@@ -597,12 +596,12 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
               <button
                 type="button"
                 onClick={() => handleSetActiveCarrier(activeCarrierTab)}
-                className="py-1 px-2.5 bg-slate-800 hover:bg-indigo-600 hover:text-white text-slate-300 rounded-lg text-xs font-medium border border-slate-700 transition-all shrink-0"
+                className="py-1 px-2.5 bg-tuxedo hover:bg-signal-orange hover:text-tuxedo hover:border-signal-orange text-cream rounded-lg text-xs font-semibold border border-teal-line transition-all shrink-0 cursor-pointer"
               >
                 Set as Active
               </button>
             ) : (
-              <span className="flex items-center gap-1 text-xs font-semibold text-emerald-400 px-2 py-1 rounded-md bg-emerald-500/10 border border-emerald-500/20">
+              <span className="flex items-center gap-1 text-xs font-semibold text-aurora px-2 py-1 rounded-md bg-aurora/10 border border-aurora/25">
                 <CheckCircle className="w-3.5 h-3.5" />
                 <span>Primary</span>
               </span>
@@ -614,7 +613,7 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
             {activeCarrierTab === 'twilio' && (
               <>
                 <div>
-                  <label className="text-xs font-semibold text-slate-300 block mb-1.5">
+                  <label className="text-xs font-semibold text-custard block mb-1.5">
                     Twilio Account SID
                   </label>
                   <div className="relative">
@@ -623,17 +622,17 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
                       value={twilio.accountSid}
                       onChange={(e) => setTwilio({ ...twilio, accountSid: e.target.value.trim() })}
                       placeholder="ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-                      className="w-full pl-9 pr-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs font-mono text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500"
+                      className="w-full pl-9 pr-3 py-2 bg-tuxedo border border-teal-line rounded-xl text-xs font-mono text-ice-white placeholder-subtle-teal focus:outline-none focus:border-signal-orange"
                     />
-                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
+                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-petrol-mist/80">
                       <Key className="w-3.5 h-3.5" />
                     </div>
                   </div>
-                  <p className="text-[11px] text-slate-500 mt-1">Found in your Twilio Console overview.</p>
+                  <p className="text-[11px] text-subtle-teal mt-1">Found in your Twilio Console overview.</p>
                 </div>
 
                 <div>
-                  <label className="text-xs font-semibold text-slate-300 block mb-1.5">
+                  <label className="text-xs font-semibold text-custard block mb-1.5">
                     Twilio Auth Token
                   </label>
                   <div className="relative">
@@ -642,15 +641,15 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
                       value={twilio.authToken}
                       onChange={(e) => setTwilio({ ...twilio, authToken: e.target.value.trim() })}
                       placeholder="Your Twilio Auth Token"
-                      className="w-full pl-9 pr-10 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs font-mono text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500"
+                      className="w-full pl-9 pr-10 py-2 bg-tuxedo border border-teal-line rounded-xl text-xs font-mono text-ice-white placeholder-subtle-teal focus:outline-none focus:border-signal-orange"
                     />
-                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
+                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-petrol-mist/80">
                       <Lock className="w-3.5 h-3.5" />
                     </div>
                     <button
                       type="button"
                       onClick={() => toggleShowToken('twilio')}
-                      className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-500 hover:text-slate-300"
+                      className="absolute inset-y-0 right-0 pr-3 flex items-center text-muted-mist hover:text-ice-white cursor-pointer"
                     >
                       {showTokens['twilio'] ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                     </button>
@@ -658,7 +657,7 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
                 </div>
 
                 <div>
-                  <label className="text-xs font-semibold text-slate-300 block mb-1.5">
+                  <label className="text-xs font-semibold text-custard block mb-1.5">
                     Twilio Caller ID Phone Number (E.164)
                   </label>
                   <div className="relative">
@@ -667,13 +666,13 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
                       value={twilio.phoneNumber}
                       onChange={(e) => setTwilio({ ...twilio, phoneNumber: e.target.value.trim() })}
                       placeholder="+18005550199"
-                      className="w-full pl-9 pr-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs font-mono text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500"
+                      className="w-full pl-9 pr-3 py-2 bg-tuxedo border border-teal-line rounded-xl text-xs font-mono text-ice-white placeholder-subtle-teal focus:outline-none focus:border-signal-orange"
                     />
-                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
+                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-petrol-mist/80">
                       <Phone className="w-3.5 h-3.5" />
                     </div>
                   </div>
-                  <p className="text-[11px] text-slate-500 mt-1">Must be an active number on your Twilio account.</p>
+                  <p className="text-[11px] text-subtle-teal mt-1">Must be an active number on your Twilio account.</p>
                 </div>
               </>
             )}
@@ -682,7 +681,7 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
             {activeCarrierTab === 'plivo' && (
               <>
                 <div>
-                  <label className="text-xs font-semibold text-slate-300 block mb-1.5">
+                  <label className="text-xs font-semibold text-custard block mb-1.5">
                     Plivo Auth ID
                   </label>
                   <div className="relative">
@@ -691,17 +690,17 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
                       value={plivo.authId}
                       onChange={(e) => setPlivo({ ...plivo, authId: e.target.value.trim() })}
                       placeholder="MAMZxxxxxxxxxxxxxxxxxxxx"
-                      className="w-full pl-9 pr-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs font-mono text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500"
+                      className="w-full pl-9 pr-3 py-2 bg-tuxedo border border-teal-line rounded-xl text-xs font-mono text-ice-white placeholder-subtle-teal focus:outline-none focus:border-signal-orange"
                     />
-                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
+                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-petrol-mist/80">
                       <Key className="w-3.5 h-3.5" />
                     </div>
                   </div>
-                  <p className="text-[11px] text-slate-500 mt-1">Found in your Plivo dashboard overview.</p>
+                  <p className="text-[11px] text-subtle-teal mt-1">Found in your Plivo dashboard overview.</p>
                 </div>
 
                 <div>
-                  <label className="text-xs font-semibold text-slate-300 block mb-1.5">
+                  <label className="text-xs font-semibold text-custard block mb-1.5">
                     Plivo Auth Token
                   </label>
                   <div className="relative">
@@ -710,15 +709,15 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
                       value={plivo.authToken}
                       onChange={(e) => setPlivo({ ...plivo, authToken: e.target.value.trim() })}
                       placeholder="Your Plivo Auth Token"
-                      className="w-full pl-9 pr-10 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs font-mono text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500"
+                      className="w-full pl-9 pr-10 py-2 bg-tuxedo border border-teal-line rounded-xl text-xs font-mono text-ice-white placeholder-subtle-teal focus:outline-none focus:border-signal-orange"
                     />
-                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
+                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-petrol-mist/80">
                       <Lock className="w-3.5 h-3.5" />
                     </div>
                     <button
                       type="button"
                       onClick={() => toggleShowToken('plivo')}
-                      className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-500 hover:text-slate-300"
+                      className="absolute inset-y-0 right-0 pr-3 flex items-center text-muted-mist hover:text-ice-white cursor-pointer"
                     >
                       {showTokens['plivo'] ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                     </button>
@@ -726,7 +725,7 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
                 </div>
 
                 <div>
-                  <label className="text-xs font-semibold text-slate-300 block mb-1.5">
+                  <label className="text-xs font-semibold text-custard block mb-1.5">
                     Plivo Caller ID Number (E.164)
                   </label>
                   <div className="relative">
@@ -735,9 +734,9 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
                       value={plivo.phoneNumber}
                       onChange={(e) => setPlivo({ ...plivo, phoneNumber: e.target.value.trim() })}
                       placeholder="+18005550199"
-                      className="w-full pl-9 pr-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs font-mono text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500"
+                      className="w-full pl-9 pr-3 py-2 bg-tuxedo border border-teal-line rounded-xl text-xs font-mono text-ice-white placeholder-subtle-teal focus:outline-none focus:border-signal-orange"
                     />
-                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
+                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-petrol-mist/80">
                       <Phone className="w-3.5 h-3.5" />
                     </div>
                   </div>
@@ -749,7 +748,7 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
             {activeCarrierTab === 'telnyx' && (
               <>
                 <div>
-                  <label className="text-xs font-semibold text-slate-300 block mb-1.5">
+                  <label className="text-xs font-semibold text-custard block mb-1.5">
                     Telnyx API Key (V2)
                   </label>
                   <div className="relative">
@@ -758,24 +757,24 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
                       value={telnyx.apiKey}
                       onChange={(e) => setTelnyx({ ...telnyx, apiKey: e.target.value.trim() })}
                       placeholder="KEY0123456789..."
-                      className="w-full pl-9 pr-10 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs font-mono text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500"
+                      className="w-full pl-9 pr-10 py-2 bg-tuxedo border border-teal-line rounded-xl text-xs font-mono text-ice-white placeholder-subtle-teal focus:outline-none focus:border-signal-orange"
                     />
-                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
+                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-petrol-mist/80">
                       <Key className="w-3.5 h-3.5" />
                     </div>
                     <button
                       type="button"
                       onClick={() => toggleShowToken('telnyx')}
-                      className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-500 hover:text-slate-300"
+                      className="absolute inset-y-0 right-0 pr-3 flex items-center text-muted-mist hover:text-ice-white cursor-pointer"
                     >
                       {showTokens['telnyx'] ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                     </button>
                   </div>
-                  <p className="text-[11px] text-slate-500 mt-1">Generated under Account &rarr; Keys &amp; Credentials in Telnyx Portal.</p>
+                  <p className="text-[11px] text-subtle-teal mt-1">Generated under Account &rarr; Keys &amp; Credentials in Telnyx Portal.</p>
                 </div>
 
                 <div>
-                  <label className="text-xs font-semibold text-slate-300 block mb-1.5">
+                  <label className="text-xs font-semibold text-custard block mb-1.5">
                     Telnyx Connection ID / TeXML Application ID
                   </label>
                   <div className="relative">
@@ -784,17 +783,17 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
                       value={telnyx.connectionId}
                       onChange={(e) => setTelnyx({ ...telnyx, connectionId: e.target.value.trim() })}
                       placeholder="12345678-abcd-ef01-2345-6789abcdef01"
-                      className="w-full pl-9 pr-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs font-mono text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500"
+                      className="w-full pl-9 pr-3 py-2 bg-tuxedo border border-teal-line rounded-xl text-xs font-mono text-ice-white placeholder-subtle-teal focus:outline-none focus:border-signal-orange"
                     />
-                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
+                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-petrol-mist/80">
                       <Server className="w-3.5 h-3.5" />
                     </div>
                   </div>
-                  <p className="text-[11px] text-slate-500 mt-1">The SIP Connection or TeXML Application ID assigned to your phone number.</p>
+                  <p className="text-[11px] text-subtle-teal mt-1">The SIP Connection or TeXML Application ID assigned to your phone number.</p>
                 </div>
 
                 <div>
-                  <label className="text-xs font-semibold text-slate-300 block mb-1.5">
+                  <label className="text-xs font-semibold text-custard block mb-1.5">
                     Telnyx Caller ID Number (E.164)
                   </label>
                   <div className="relative">
@@ -803,9 +802,9 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
                       value={telnyx.phoneNumber}
                       onChange={(e) => setTelnyx({ ...telnyx, phoneNumber: e.target.value.trim() })}
                       placeholder="+18005550199"
-                      className="w-full pl-9 pr-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs font-mono text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500"
+                      className="w-full pl-9 pr-3 py-2 bg-tuxedo border border-teal-line rounded-xl text-xs font-mono text-ice-white placeholder-subtle-teal focus:outline-none focus:border-signal-orange"
                     />
-                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
+                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-petrol-mist/80">
                       <Phone className="w-3.5 h-3.5" />
                     </div>
                   </div>
@@ -817,7 +816,7 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
             {activeCarrierTab === 'signalwire' && (
               <>
                 <div>
-                  <label className="text-xs font-semibold text-slate-300 block mb-1.5">
+                  <label className="text-xs font-semibold text-custard block mb-1.5">
                     SignalWire Space URL
                   </label>
                   <div className="relative">
@@ -826,16 +825,16 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
                       value={signalwire.spaceUrl}
                       onChange={(e) => setSignalwire({ ...signalwire, spaceUrl: e.target.value.trim() })}
                       placeholder="yourspace.signalwire.com"
-                      className="w-full pl-9 pr-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs font-mono text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500"
+                      className="w-full pl-9 pr-3 py-2 bg-tuxedo border border-teal-line rounded-xl text-xs font-mono text-ice-white placeholder-subtle-teal focus:outline-none focus:border-signal-orange"
                     />
-                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
+                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-petrol-mist/80">
                       <Globe className="w-3.5 h-3.5" />
                     </div>
                   </div>
                 </div>
 
                 <div>
-                  <label className="text-xs font-semibold text-slate-300 block mb-1.5">
+                  <label className="text-xs font-semibold text-custard block mb-1.5">
                     SignalWire Project ID
                   </label>
                   <div className="relative">
@@ -844,16 +843,16 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
                       value={signalwire.projectId}
                       onChange={(e) => setSignalwire({ ...signalwire, projectId: e.target.value.trim() })}
                       placeholder="3c44xxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
-                      className="w-full pl-9 pr-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs font-mono text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500"
+                      className="w-full pl-9 pr-3 py-2 bg-tuxedo border border-teal-line rounded-xl text-xs font-mono text-ice-white placeholder-subtle-teal focus:outline-none focus:border-signal-orange"
                     />
-                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
+                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-petrol-mist/80">
                       <Key className="w-3.5 h-3.5" />
                     </div>
                   </div>
                 </div>
 
                 <div>
-                  <label className="text-xs font-semibold text-slate-300 block mb-1.5">
+                  <label className="text-xs font-semibold text-custard block mb-1.5">
                     SignalWire API Token
                   </label>
                   <div className="relative">
@@ -862,15 +861,15 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
                       value={signalwire.apiToken}
                       onChange={(e) => setSignalwire({ ...signalwire, apiToken: e.target.value.trim() })}
                       placeholder="PTxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-                      className="w-full pl-9 pr-10 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs font-mono text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500"
+                      className="w-full pl-9 pr-10 py-2 bg-tuxedo border border-teal-line rounded-xl text-xs font-mono text-ice-white placeholder-subtle-teal focus:outline-none focus:border-signal-orange"
                     />
-                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
+                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-petrol-mist/80">
                       <Lock className="w-3.5 h-3.5" />
                     </div>
                     <button
                       type="button"
                       onClick={() => toggleShowToken('signalwire')}
-                      className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-500 hover:text-slate-300"
+                      className="absolute inset-y-0 right-0 pr-3 flex items-center text-muted-mist hover:text-ice-white cursor-pointer"
                     >
                       {showTokens['signalwire'] ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                     </button>
@@ -878,7 +877,7 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
                 </div>
 
                 <div>
-                  <label className="text-xs font-semibold text-slate-300 block mb-1.5">
+                  <label className="text-xs font-semibold text-custard block mb-1.5">
                     SignalWire Phone Number (E.164)
                   </label>
                   <div className="relative">
@@ -887,9 +886,9 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
                       value={signalwire.phoneNumber}
                       onChange={(e) => setSignalwire({ ...signalwire, phoneNumber: e.target.value.trim() })}
                       placeholder="+18005550199"
-                      className="w-full pl-9 pr-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs font-mono text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500"
+                      className="w-full pl-9 pr-3 py-2 bg-tuxedo border border-teal-line rounded-xl text-xs font-mono text-ice-white placeholder-subtle-teal focus:outline-none focus:border-signal-orange"
                     />
-                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
+                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-petrol-mist/80">
                       <Phone className="w-3.5 h-3.5" />
                     </div>
                   </div>
@@ -901,7 +900,7 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
             {activeCarrierTab === 'fonoster' && (
               <>
                 <div>
-                  <label className="text-xs font-semibold text-slate-300 block mb-1.5">
+                  <label className="text-xs font-semibold text-custard block mb-1.5">
                     Workspace Access Key ID
                   </label>
                   <div className="relative">
@@ -910,19 +909,19 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
                       value={fonoster.projectId}
                       onChange={(e) => setFonoster({ ...fonoster, projectId: e.target.value.trim() })}
                       placeholder="WOxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-                      className="w-full min-h-[44px] pl-9 pr-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs font-mono text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500"
+                      className="w-full min-h-[44px] pl-9 pr-3 py-2 bg-tuxedo border border-teal-line rounded-xl text-xs font-mono text-ice-white placeholder-subtle-teal focus:outline-none focus:border-signal-orange"
                     />
-                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
+                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-petrol-mist/80">
                       <Key className="w-3.5 h-3.5" />
                     </div>
                   </div>
-                  <p className="text-[11px] text-slate-500 mt-1">
-                    Your Fonoster Workspace Access Key ID (starts with <span className="font-mono text-slate-300">WO</span>).
+                  <p className="text-[11px] text-subtle-teal mt-1">
+                    Your Fonoster Workspace Access Key ID (starts with <span className="font-mono text-cream">WO</span>).
                   </p>
                 </div>
 
                 <div>
-                  <label className="text-xs font-semibold text-slate-300 block mb-1.5">
+                  <label className="text-xs font-semibold text-custard block mb-1.5">
                     API Key Access Key ID
                   </label>
                   <div className="relative">
@@ -931,19 +930,19 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
                       value={fonoster.accessKeyId}
                       onChange={(e) => setFonoster({ ...fonoster, accessKeyId: e.target.value.trim() })}
                       placeholder="APxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-                      className="w-full min-h-[44px] pl-9 pr-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs font-mono text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500"
+                      className="w-full min-h-[44px] pl-9 pr-3 py-2 bg-tuxedo border border-teal-line rounded-xl text-xs font-mono text-ice-white placeholder-subtle-teal focus:outline-none focus:border-signal-orange"
                     />
-                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
+                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-petrol-mist/80">
                       <Key className="w-3.5 h-3.5" />
                     </div>
                   </div>
-                  <p className="text-[11px] text-slate-500 mt-1">
-                    API Key ID from Workspace &rarr; API Keys (starts with <span className="font-mono text-slate-300">AP</span>).
+                  <p className="text-[11px] text-subtle-teal mt-1">
+                    API Key ID from Workspace &rarr; API Keys (starts with <span className="font-mono text-cream">AP</span>).
                   </p>
                 </div>
 
                 <div>
-                  <label className="text-xs font-semibold text-slate-300 block mb-1.5">
+                  <label className="text-xs font-semibold text-custard block mb-1.5">
                     API Key Secret
                   </label>
                   <div className="relative">
@@ -952,15 +951,15 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
                       value={fonoster.accessKeySecret}
                       onChange={(e) => setFonoster({ ...fonoster, accessKeySecret: e.target.value.trim() })}
                       placeholder="Your Fonoster API Key Secret"
-                      className="w-full min-h-[44px] pl-9 pr-10 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs font-mono text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500"
+                      className="w-full min-h-[44px] pl-9 pr-10 py-2 bg-tuxedo border border-teal-line rounded-xl text-xs font-mono text-ice-white placeholder-subtle-teal focus:outline-none focus:border-signal-orange"
                     />
-                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
+                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-petrol-mist/80">
                       <Lock className="w-3.5 h-3.5" />
                     </div>
                     <button
                       type="button"
                       onClick={() => toggleShowToken('fonoster')}
-                      className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-500 hover:text-slate-300"
+                      className="absolute inset-y-0 right-0 pr-3 flex items-center text-muted-mist hover:text-ice-white cursor-pointer"
                     >
                       {showTokens['fonoster'] ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                     </button>
@@ -968,7 +967,7 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
                 </div>
 
                 <div>
-                  <label className="text-xs font-semibold text-slate-300 block mb-1.5">
+                  <label className="text-xs font-semibold text-custard block mb-1.5">
                     Caller ID Phone Number (E.164)
                   </label>
                   <div className="relative">
@@ -977,13 +976,13 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
                       value={fonoster.phoneNumber}
                       onChange={(e) => setFonoster({ ...fonoster, phoneNumber: e.target.value.trim() })}
                       placeholder="+18005550199"
-                      className="w-full min-h-[44px] pl-9 pr-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs font-mono text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500"
+                      className="w-full min-h-[44px] pl-9 pr-3 py-2 bg-tuxedo border border-teal-line rounded-xl text-xs font-mono text-ice-white placeholder-subtle-teal focus:outline-none focus:border-signal-orange"
                     />
-                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
+                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-petrol-mist/80">
                       <Phone className="w-3.5 h-3.5" />
                     </div>
                   </div>
-                  <p className="text-[11px] text-slate-500 mt-1">
+                  <p className="text-[11px] text-subtle-teal mt-1">
                     Active outbound phone number configured on your Fonoster trunk.
                   </p>
                 </div>
@@ -993,7 +992,7 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowSelfHostedEndpoint((prev) => !prev)}
-                    className="text-[11px] text-slate-400 hover:text-indigo-300 transition-colors flex items-center gap-1.5 cursor-pointer"
+                    className="text-[11px] text-muted-mist hover:text-signal-orange-soft transition-colors flex items-center gap-1.5 cursor-pointer"
                   >
                     <Server className="w-3 h-3" />
                     <span>
@@ -1011,13 +1010,13 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
                           value={fonoster.endpoint || ''}
                           onChange={(e) => setFonoster({ ...fonoster, endpoint: e.target.value.trim() })}
                           placeholder="your-server-ip:8449 or fonoster.yourdomain.com"
-                          className="w-full min-h-[44px] pl-9 pr-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs font-mono text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500"
+                          className="w-full min-h-[44px] pl-9 pr-3 py-2 bg-tuxedo border border-teal-line rounded-xl text-xs font-mono text-ice-white placeholder-subtle-teal focus:outline-none focus:border-signal-orange"
                         />
-                        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
+                        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-petrol-mist/80">
                           <Globe className="w-3.5 h-3.5" />
                         </div>
                       </div>
-                      <p className="text-[11px] text-slate-500 mt-1">
+                      <p className="text-[11px] text-subtle-teal mt-1">
                         Leave blank when using Fonoster Cloud or when VoiceDrop is deployed on the same VPS (auto-detected). Required only when connecting from a remote preview to your self-hosted server.
                       </p>
                     </div>
@@ -1030,7 +1029,7 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
                     type="button"
                     onClick={handleVerifyFonoster}
                     disabled={fonosterTesting}
-                    className="w-full sm:w-auto min-h-[42px] px-4 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-200 text-xs font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-60 cursor-pointer"
+                    className="w-full sm:w-auto min-h-[42px] px-4 py-2 rounded-xl bg-lemon/15 hover:bg-lemon/25 border border-lemon/45 text-lemon text-xs font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-60 cursor-pointer"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${fonosterTesting ? 'animate-spin' : ''}`} />
                     <span>{fonosterTesting ? 'Verifying & Syncing Voice App...' : 'Test Connection & Sync Voice App'}</span>
@@ -1040,19 +1039,19 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
                     <div
                       className={`p-3 rounded-xl border text-xs flex items-start gap-2 ${
                         fonosterTestResult.ok
-                          ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
-                          : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+                          ? 'bg-aurora/10 border-aurora/35 text-aurora'
+                          : 'bg-bordeaux/25 border-bordeaux-light/45 text-bordeaux-light'
                       }`}
                     >
                       {fonosterTestResult.ok ? (
-                        <CheckCircle className="w-4 h-4 shrink-0 mt-0.5 text-emerald-400" />
+                        <CheckCircle className="w-4 h-4 shrink-0 mt-0.5 text-aurora" />
                       ) : (
-                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-bordeaux-light" />
                       )}
                       <div>
                         <p className="font-semibold">{fonosterTestResult.message}</p>
                         {fonosterTestResult.detail && (
-                          <p className="text-[11px] opacity-85 mt-0.5">{fonosterTestResult.detail}</p>
+                          <p className="text-[11px] text-cream/85 mt-0.5">{fonosterTestResult.detail}</p>
                         )}
                       </div>
                     </div>
@@ -1064,19 +1063,19 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
             {/* Save Buttons & Feedback */}
             <div className="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               {savedSuccess ? (
-                <span className="text-xs text-emerald-400 font-semibold flex items-center gap-1">
+                <span className="text-xs text-aurora font-semibold flex items-center gap-1">
                   <CheckCircle className="w-4 h-4 shrink-0" />
                   <span>{savedSuccess}</span>
                 </span>
               ) : (
-                <span className="text-[11px] text-slate-500">
+                <span className="text-[11px] text-subtle-teal">
                   Credentials persist locally in your browser storage.
                 </span>
               )}
 
               <button
                 type="submit"
-                className="w-full sm:w-auto min-h-[44px] py-2.5 px-5 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs rounded-xl transition-all shadow-sm shadow-indigo-600/30 cursor-pointer"
+                className="w-full sm:w-auto min-h-[44px] py-2.5 px-5 bg-signal-orange hover:bg-signal-orange-hover text-tuxedo font-extrabold text-xs rounded-xl transition-all cursor-pointer"
               >
                 Save {currentTabMeta.name} Settings
               </button>
@@ -1086,41 +1085,41 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
 
         {/* Webhooks & Carrier Endpoints (5 cols) */}
         <div className="lg:col-span-5 space-y-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-sm">
+          <div className="bg-deep-teal-card border border-teal-line rounded-2xl p-5">
             <div className="flex items-center justify-between mb-3">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-custard">
                 Automated {currentTabMeta.name} Webhooks
               </h3>
               {!isBrowserLocal && (
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-semibold">
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-aurora/10 text-aurora border border-aurora/25 font-semibold">
                   Live Host Active
                 </span>
               )}
             </div>
 
-            <p className="text-[11px] text-slate-400 mb-3 leading-relaxed">
-              Copy and paste these endpoints into your <strong>{currentTabMeta.name}</strong> phone number settings or voice application:
+            <p className="text-[11px] text-muted-mist mb-3 leading-relaxed">
+              Copy and paste these endpoints into your <strong className="text-cream">{currentTabMeta.name}</strong> phone number settings or voice application:
             </p>
 
             <div className="space-y-3">
               {webhooks.map((hook, idx) => (
-                <div key={idx} className="p-3 bg-slate-950 border border-slate-800 rounded-xl">
+                <div key={idx} className="p-3 bg-tuxedo border border-teal-line rounded-xl">
                   <div className="flex items-center justify-between mb-1">
-                    <span className="text-[10px] uppercase font-bold text-slate-400">{hook.label}</span>
+                    <span className="text-[10px] uppercase font-bold text-custard/80">{hook.label}</span>
                     <button
                       type="button"
                       onClick={() => handleCopy(hook.url, `hook-${idx}`)}
-                      className="text-xs text-indigo-400 hover:text-indigo-300 flex items-center gap-1"
+                      className="text-xs text-signal-orange-soft hover:text-signal-orange flex items-center gap-1 cursor-pointer"
                     >
                       {copiedUrl === `hook-${idx}` ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-400" />
+                        <Check className="w-3.5 h-3.5 text-aurora" />
                       ) : (
                         <Copy className="w-3.5 h-3.5" />
                       )}
                       <span>{copiedUrl === `hook-${idx}` ? 'Copied' : 'Copy'}</span>
                     </button>
                   </div>
-                  <div className="font-mono text-[11px] text-slate-300 truncate" title={hook.url}>
+                  <div className="font-mono text-[11px] text-petrol-mist truncate" title={hook.url}>
                     {hook.url}
                   </div>
                 </div>
@@ -1129,13 +1128,13 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
           </div>
 
           {/* Help box */}
-          <div className="p-4 bg-slate-900/60 border border-slate-800 rounded-2xl text-xs text-slate-400 leading-relaxed">
-            <h4 className="font-semibold text-slate-200 mb-1 flex items-center gap-1.5">
-              <Info className="w-4 h-4 text-indigo-400" />
+          <div className="p-4 bg-deep-teal-card/70 border border-teal-line rounded-2xl text-xs text-muted-mist leading-relaxed">
+            <h4 className="font-semibold text-ice-white mb-1 flex items-center gap-1.5">
+              <Info className="w-4 h-4 text-petrol-mist" />
               <span>Zero-Config Simulator Mode</span>
             </h4>
             <p>
-              If you don't have active accounts or phone numbers configured right now, you can keep testing seamlessly! Switch the mode toggle to <strong>Simulator</strong> to test live verification calls, keypad inputs, and operator approval flows directly in the docked phone mockup.
+              If you don't have active accounts or phone numbers configured right now, you can keep testing seamlessly! Switch the mode toggle to <strong className="text-custard">Simulator</strong> to test live verification calls, keypad inputs, and operator approval flows directly in the docked phone mockup.
             </p>
           </div>
         </div>

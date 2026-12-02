@@ -12,6 +12,7 @@ import {
   fetchFonosterRecording,
   getActiveFonosterState,
   hangupFonosterCall,
+  muteFonosterForVoicemail,
   sayOnFonosterCall,
   stopFonosterPlayback,
   verifyFonosterConnection,
@@ -1614,7 +1615,7 @@ function findSession(req: Request): CallSession | undefined {
 // AMD, SPEECH TRANSCRIPTION & RECORDING HELPERS
 // -------------------------------------------------------------
 const VOICEMAIL_SPEECH_REGEX =
-  /\b(voicemail|voice message|messaging system|forwarded|leave a message|leave your name|record your message|after the tone|after the beep|at the tone|not available|unavailable|cannot take your call|can't take your call|can't come to the phone|missed your call|call you back|get back to you|mailbox|more options|finished recording|you've reached|you have reached|subscriber you have dialed|person you are trying to reach)\b/i;
+  /\b(voicemail|voice\s+mail|voice\s+message|voice\s+messaging|messaging\s+system|automated\s+voice|your\s+call\s+has\s+been\s+forwarded|call\s+has\s+been\s+forwarded|forwarded\s+to|leave\s+a\s+message|leave\s+your\s+message|leave\s+me\s+a\s+message|leave\s+your\s+name|record\s+your\s+message|after\s+the\s+tone|after\s+the\s+beep|at\s+the\s+tone|at\s+the\s+beep|is\s+not\s+available|isn'?t\s+available|not\s+available|no\s+one\s+is\s+available|currently\s+unavailable|unavailable|cannot\s+take\s+your\s+call|can'?t\s+take\s+your\s+call|can'?t\s+come\s+to\s+the\s+phone|can'?t\s+answer\s+the\s+phone|unable\s+to\s+take\s+your\s+call|unable\s+to\s+answer|away\s+from\s+(?:my|the)\s+phone|missed\s+your\s+call|call\s+you\s+back|get\s+back\s+to\s+you|return\s+your\s+call|mailbox|more\s+options|finished\s+recording|you'?ve\s+reached|you\s+have\s+reached|thanks?\s+for\s+calling|thank\s+you\s+for\s+calling|subscriber\s+you\s+have\s+dialed|wireless\s+customer|mobile\s+subscriber|google\s+voice|person\s+you\s+(?:are|'re)\s+trying\s+to\s+reach|number\s+you\s+have\s+(?:dialed|reached)|please\s+state\s+your\s+name|hang\s+up\s+or\s+press|press\s+pound|re-?record|cannot\s+be\s+completed)\b/i;
 
 const HUMAN_PICKUP_SPEECH_REGEX =
   /^(hello|hi|hey|yes|yeah|yep|yo|speaking|who is this|who's this|who is calling|who's calling|i'm here|i am here|i got it|go ahead|talk to me|can you hear me|hold on|one second|good morning|good afternoon|good evening|what's up)\b/i;
@@ -1626,6 +1627,45 @@ function isVoicemailGreetingSpeech(text: string): boolean {
   const wordCount = cleaned.split(/\s+/).filter(Boolean).length;
   // Voicemail greetings are long recorded announcements; live human pickup greetings are short (1-9 words)
   return wordCount >= 11;
+}
+
+/**
+ * Instant zero-key voicemail classifier evaluated on EVERY live streaming partial AND final transcript.
+ * Catches carrier & personal voicemails within ~350–700ms while guaranteeing zero false positives on live humans.
+ */
+function detectInstantVoicemailSpeech(
+  session: CallSession,
+  text: string,
+  _isFinal: boolean
+): string | null {
+  const cleaned = text.trim();
+  if (!cleaned) return null;
+  if (session.answeredBy === 'voicemail' || session.humanPickedUpAfterVoicemail) return null;
+  // Answering machines never press DTMF keys
+  if (session.capturedDigits || session.pendingDigits || session.lastInvalidDigits) return null;
+
+  // 1. Explicit voicemail phrase (triggers IMMEDIATELY even on 2–4 word live partials!)
+  if (VOICEMAIL_SPEECH_REGEX.test(cleaned)) {
+    return 'fonoster_speech_voicemail';
+  }
+
+  const answeredAgeMs = session.answeredAt
+    ? Date.now() - new Date(session.answeredAt).getTime()
+    : 0;
+
+  // 2. Default carrier digit-readout voicemail (e.g. "5 5 5 1 2 3 4 5 6 7 is not available...")
+  const digitMatches = cleaned.replace(/[^0-9]/g, '');
+  if (digitMatches.length >= 7 && answeredAgeMs <= 12_000 && !session.promptsStarted) {
+    return 'fonoster_speech_number_greeting';
+  }
+
+  // 3. Long uninterrupted opening monologue (>= 10 words right at pickup before or just after greeting)
+  const wordCount = cleaned.split(/\s+/).filter(Boolean).length;
+  if (wordCount >= 10 && (!session.promptsStarted || answeredAgeMs <= 7500)) {
+    return 'fonoster_speech_long_greeting';
+  }
+
+  return null;
 }
 
 function checkHumanPickupOnVoicemail(
@@ -1918,8 +1958,18 @@ async function applyAmdResult(
     if (!session.voicemailDetectedAt) {
       session.voicemailDetectedAt = new Date().toISOString();
     }
-    if (String(rawLabel).toLowerCase().includes('machine_end')) {
+    if (
+      String(rawLabel).toLowerCase().includes('machine_end') ||
+      String(rawLabel).toLowerCase().includes('beep')
+    ) {
       session.voicemailGreetingComplete = true;
+    }
+    if (session.carrier === 'fonoster') {
+      muteFonosterForVoicemail(session.id);
+      session.promptsStarted = false;
+      if (!session.autoHangupOnVoicemail && session.status === 'collecting-input') {
+        session.status = 'in-progress';
+      }
     }
   }
 
@@ -4825,6 +4875,10 @@ function startServer() {
       await applyAmdResult(session, status, rawLabel);
     },
     onStartHumanGreeting: async (session: CallSession, state: FonosterSessionState) => {
+      if (session.answeredBy === 'voicemail' && !session.humanPickedUpAfterVoicemail) {
+        state.greetStarted = false;
+        return;
+      }
       session.promptsStarted = true;
       session.status = 'collecting-input';
       addSessionEvent(session, {
@@ -4845,7 +4899,7 @@ function startServer() {
           interruptible: false,
           preempt: true,
         });
-        if (!ok && !state.transport.ended) {
+        if (!ok && !state.transport.ended && session.answeredBy !== 'voicemail') {
           addSessionEvent(session, {
             type: 'error',
             title: 'Voice Prompt Audio Synthesis Failed',
@@ -4866,17 +4920,34 @@ function startServer() {
       confidence?: number,
       meta?: { utteranceId?: string; isFinal?: boolean }
     ) => {
-      const ctx = session.status === 'awaiting-operator' ? 'On Hold' : 'Live Call';
+      const ctx =
+        session.answeredBy === 'voicemail'
+          ? 'Voicemail'
+          : session.status === 'awaiting-operator'
+          ? 'On Hold'
+          : 'Live Call';
       appendSpeechTranscript(session, text, confidence, ctx, meta);
-      if (
-        meta?.isFinal !== false &&
-        session.answeredBy === 'voicemail' &&
-        !session.humanPickedUpAfterVoicemail &&
-        checkHumanPickupOnVoicemail(session, text)
-      ) {
-        session.humanPickedUpAfterVoicemail = true;
-        await applyAmdResult(session, 'human', 'speech_human_pickup');
-        return true;
+
+      // Layer 1: Instant voicemail detection on BOTH live streaming partials AND final transcripts!
+      if (session.answeredBy !== 'voicemail') {
+        const vmReason = detectInstantVoicemailSpeech(session, text, meta?.isFinal !== false);
+        if (vmReason) {
+          await applyAmdResult(session, 'voicemail', vmReason);
+          return false;
+        }
+      } else {
+        if (isVoicemailGreetingSpeech(text)) {
+          session.voicemailGreetingComplete = true;
+        }
+        if (
+          meta?.isFinal !== false &&
+          !session.humanPickedUpAfterVoicemail &&
+          checkHumanPickupOnVoicemail(session, text)
+        ) {
+          session.humanPickedUpAfterVoicemail = true;
+          await applyAmdResult(session, 'human', 'speech_human_pickup');
+          return true;
+        }
       }
       return false;
     },

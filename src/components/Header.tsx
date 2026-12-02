@@ -68,7 +68,7 @@ export const Header: React.FC<HeaderProps> = ({
     activeCarrier.charAt(0).toUpperCase() + activeCarrier.slice(1);
 
   return (
-    <header className="border-b border-slate-800 bg-slate-900/90 backdrop-blur-md px-3 sm:px-4 lg:px-8 py-2.5 sm:py-3.5 sticky top-0 z-30 flex items-center justify-between gap-2 sm:gap-4">
+    <header className="border-b border-teal-line bg-deep-teal/95 backdrop-blur-md px-3 sm:px-4 lg:px-8 py-2.5 sm:py-3.5 sticky top-0 z-30 flex items-center justify-between gap-2 sm:gap-4">
       <div className="flex items-center gap-2.5 min-w-0">
         {/* Mobile Drawer Trigger */}
         {onOpenMobileMenu && (
@@ -76,7 +76,7 @@ export const Header: React.FC<HeaderProps> = ({
             type="button"
             onClick={onOpenMobileMenu}
             aria-label="Open menu"
-            className="md:hidden min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg bg-slate-800/90 hover:bg-slate-700 text-slate-200 border border-slate-700 shrink-0 transition-colors cursor-pointer"
+            className="md:hidden min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg bg-deep-teal-card hover:bg-deep-teal-hover text-ice-white border border-teal-line shrink-0 transition-colors cursor-pointer"
           >
             <Menu className="w-4 h-4" />
           </button>
@@ -84,49 +84,59 @@ export const Header: React.FC<HeaderProps> = ({
 
         {/* Mobile Brand Favicon */}
         <img
-          src="/favicon.svg?v=3"
+          src="/favicon.svg?v=4"
           alt="VoiceDrop"
           className="md:hidden w-7 h-7 rounded-lg shrink-0"
         />
 
         <div className="min-w-0">
-          <h1 className="text-sm sm:text-base lg:text-lg font-bold text-white tracking-tight flex items-center gap-2 min-w-0">
-            <span className="truncate sm:hidden">{meta.shortTitle}</span>
-            <span className="hidden sm:inline truncate">{meta.title}</span>
-            {mode === 'simulator' ? (
-              <span className="hidden sm:inline-flex text-[11px] font-medium px-2 py-0.5 rounded-md bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 whitespace-nowrap shrink-0">
-                Simulator
-              </span>
-            ) : (
-              <span className="hidden sm:inline-flex text-[11px] font-medium px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 whitespace-nowrap shrink-0">
-                {carrierDisplayName}
-              </span>
-            )}
-            {deviceLabel && (
+          <div className="flex items-center gap-2.5 min-w-0">
+            <h1 className="text-sm sm:text-base lg:text-lg font-extrabold text-ice-white tracking-tight truncate">
+              <span className="sm:hidden">{meta.shortTitle}</span>
+              <span className="hidden sm:inline">{meta.title}</span>
+            </h1>
+
+            {/* Quiet unboxed inline metadata with typographic separators */}
+            <div className="hidden sm:flex items-center gap-2 text-xs shrink-0 whitespace-nowrap">
+              <span className="text-subtle-teal" aria-hidden="true">/</span>
               <span
-                className="hidden lg:inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-md bg-slate-800 text-slate-300 border border-slate-700 whitespace-nowrap shrink-0"
-                title="Private device session — recordings & API keys isolated to this device"
+                className={
+                  mode === 'simulator'
+                    ? 'font-semibold text-petrol-mist'
+                    : 'font-semibold text-aurora'
+                }
               >
-                <ShieldCheck className="w-3 h-3 text-emerald-400" />
-                <span>{deviceLabel}</span>
+                {mode === 'simulator' ? 'Simulator' : carrierDisplayName}
               </span>
-            )}
-          </h1>
-          <p className="text-xs text-slate-400 hidden sm:block mt-0.5 truncate">{meta.subtitle}</p>
+              {deviceLabel && (
+                <>
+                  <span className="text-subtle-teal hidden lg:inline" aria-hidden="true">·</span>
+                  <span
+                    className="hidden lg:inline-flex items-center gap-1 text-[11px] font-mono text-custard/85"
+                    title="Private device session — recordings & API keys isolated to this device"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5 text-aurora" />
+                    <span>{deviceLabel}</span>
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+          <p className="text-xs text-cream/70 hidden sm:block mt-0.5 truncate">{meta.subtitle}</p>
         </div>
       </div>
 
       <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-        {/* Active Call Live Status */}
+        {/* Real-time Active Call Telemetry */}
         {isCallLive && (
-          <div className="flex items-center gap-1.5 px-2 sm:px-3 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-[11px] sm:text-xs font-medium whitespace-nowrap">
+          <div className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-aurora/12 border border-aurora/40 text-aurora text-[11px] sm:text-xs font-semibold whitespace-nowrap tabular-nums">
             <span className="relative flex h-2 w-2 shrink-0">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-aurora opacity-75"></span>
+              <span className="relative inline-flex rounded-full h-2 w-2 bg-aurora"></span>
             </span>
-            <span className="font-semibold hidden xs:inline sm:inline">{activeSession.status.toUpperCase()}</span>
-            <span className="font-semibold sm:hidden">LIVE</span>
-            <span className="text-slate-400 font-mono hidden lg:inline">({activeSession.to})</span>
+            <span className="hidden sm:inline">{activeSession.status}</span>
+            <span className="sm:hidden">Live</span>
+            <span className="text-cream/80 font-mono hidden lg:inline">({activeSession.to})</span>
           </div>
         )}
 
@@ -134,10 +144,10 @@ export const Header: React.FC<HeaderProps> = ({
         <button
           type="button"
           onClick={onOpenSimulator}
-          className="min-h-[40px] sm:min-h-[36px] flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white border border-slate-700 text-xs font-medium transition-all shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
+          className="min-h-[40px] sm:min-h-[36px] flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-petrol/50 hover:bg-petrol/80 text-ice-white border border-teal-line-strong text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           title="Open Recipient Smartphone Mockup"
         >
-          <Smartphone className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-indigo-400 shrink-0" />
+          <Smartphone className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-signal-orange-soft shrink-0" />
           <span className="hidden sm:inline">Phone Mockup</span>
         </button>
 
@@ -147,8 +157,8 @@ export const Header: React.FC<HeaderProps> = ({
           onClick={onToggleSound}
           className={`min-h-[40px] min-w-[40px] sm:min-h-[36px] sm:min-w-[36px] p-2 rounded-lg border text-xs transition-colors flex items-center justify-center shrink-0 cursor-pointer ${
             soundEnabled
-              ? 'bg-slate-800 border-slate-700 text-emerald-400 hover:bg-slate-750'
-              : 'bg-slate-900 border-slate-800 text-slate-500 hover:text-slate-400'
+              ? 'bg-deep-teal-card border-teal-line-strong text-aurora hover:bg-deep-teal-hover'
+              : 'bg-tuxedo border-teal-line text-subtle-teal hover:text-cream'
           }`}
           title={soundEnabled ? 'Telephony audio ON' : 'Telephony audio MUTED'}
         >

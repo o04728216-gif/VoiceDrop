@@ -159,8 +159,8 @@ export const CompactAudioPlayer: React.FC<CompactAudioPlayerProps> = ({
   return (
     <div
       onClick={(e) => e.stopPropagation()}
-      className={`inline-flex items-center gap-1.5 bg-slate-950/90 border border-slate-800 rounded-lg ${
-        compact ? 'px-2 py-1 w-full max-w-[245px]' : 'px-2.5 py-1.5 w-full'
+      className={`inline-flex items-center gap-2 bg-tuxedo border border-teal-line rounded-lg ${
+        compact ? 'px-2 py-1.5 w-full max-w-[250px]' : 'px-3 py-2 w-full'
       }`}
     >
       <audio
@@ -186,18 +186,18 @@ export const CompactAudioPlayer: React.FC<CompactAudioPlayerProps> = ({
         type="button"
         onClick={togglePlay}
         className={`${
-          compact ? 'w-5 h-5' : 'w-6 h-6'
-        } rounded-md bg-indigo-600 hover:bg-indigo-500 text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer`}
+          compact ? 'w-6 h-6' : 'w-7 h-7'
+        } rounded-md bg-signal-orange hover:bg-signal-orange-hover text-tuxedo flex items-center justify-center shrink-0 transition-colors cursor-pointer`}
         title={isPlaying ? 'Pause recording' : 'Play recording'}
       >
         {isPlaying ? (
-          <Pause className="w-2.5 h-2.5 fill-current" />
+          <Pause className="w-3 h-3 fill-current" />
         ) : (
-          <Play className="w-2.5 h-2.5 fill-current ml-0.5" />
+          <Play className="w-3 h-3 fill-current ml-0.5" />
         )}
       </button>
 
-      <div className="flex-1 min-w-[68px] flex flex-col justify-center gap-0.5">
+      <div className="flex-1 min-w-[68px] flex flex-col justify-center gap-1">
         <input
           type="range"
           min={0}
@@ -205,15 +205,15 @@ export const CompactAudioPlayer: React.FC<CompactAudioPlayerProps> = ({
           step={0.05}
           value={Math.min(currentTime, effectiveDuration || 1)}
           onChange={handleSeek}
-          className="w-full h-1 accent-indigo-500 bg-slate-800 rounded-lg cursor-pointer"
+          className="w-full h-1 accent-signal-orange bg-deep-teal rounded-lg cursor-pointer"
           aria-label="Seek call recording"
           data-progress={Math.round(progressPct)}
         />
-        <div className="flex items-center justify-between text-[9px] font-mono text-slate-400 leading-none">
+        <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-cream/80 leading-none">
           <span>
             {formatSeconds(currentTime)} / {formatSeconds(effectiveDuration)}
           </span>
-          {sizeLabel && <span className="text-emerald-400/90">{sizeLabel}</span>}
+          {sizeLabel && <span className="text-aurora">{sizeLabel}</span>}
         </div>
       </div>
 
@@ -223,10 +223,10 @@ export const CompactAudioPlayer: React.FC<CompactAudioPlayerProps> = ({
           e.stopPropagation();
           setHdBoost((prev) => !prev);
         }}
-        className={`px-1 py-0.5 rounded text-[9px] font-mono font-bold border transition-colors shrink-0 cursor-pointer flex items-center gap-0.5 ${
+        className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold border transition-colors shrink-0 cursor-pointer flex items-center gap-0.5 ${
           hdBoost
-            ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
-            : 'bg-slate-900 text-slate-500 border-slate-800'
+            ? 'bg-petrol/70 text-petrol-mist border-petrol-bright'
+            : 'bg-deep-teal text-subtle-teal border-teal-line'
         }`}
         title="Toggle HD Voice Clarity Boost (24kHz wideband vocal enhancer)"
       >
@@ -238,7 +238,7 @@ export const CompactAudioPlayer: React.FC<CompactAudioPlayerProps> = ({
         href={downloadHref}
         download
         onClick={(e) => e.stopPropagation()}
-        className="p-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white transition-colors shrink-0"
+        className="p-1.5 rounded bg-deep-teal hover:bg-deep-teal-hover border border-teal-line text-cream hover:text-ice-white transition-colors shrink-0"
         title={`Download compact HD recording${sizeLabel ? ` (${sizeLabel})` : ''}`}
       >
         <Download className="w-3 h-3" />

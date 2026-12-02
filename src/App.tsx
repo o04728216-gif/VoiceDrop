@@ -583,7 +583,7 @@ export default function App() {
     );
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col md:flex-row font-sans selection:bg-indigo-500/30 selection:text-white overflow-x-hidden">
+    <div className="min-h-screen bg-tuxedo text-ice-white flex flex-col md:flex-row font-sans selection:bg-signal-orange/30 selection:text-ice-white overflow-x-hidden">
       {/* Left Sidebar Menu + Mobile Drawer + Bottom Thumb Bar */}
       <Sidebar
         currentTab={currentTab}
@@ -603,7 +603,7 @@ export default function App() {
       />
 
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 bg-deep-teal/45">
         {/* Top Header */}
         <Header
           currentTab={currentTab}
@@ -621,15 +621,15 @@ export default function App() {
 
         {/* Error Banner */}
         {errorBanner && (
-          <div className="bg-rose-950/90 border-b border-rose-500/30 px-3 sm:px-4 py-2.5 flex items-center justify-between text-xs text-rose-200">
+          <div className="bg-bordeaux/25 border-b border-bordeaux/60 px-3 sm:px-4 py-2.5 flex items-center justify-between text-xs text-cream">
             <div className="flex items-center gap-2 max-w-7xl mx-auto w-full min-w-0">
-              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+              <AlertCircle className="w-4 h-4 text-bordeaux-light shrink-0" />
               <span className="font-medium break-words">{errorBanner}</span>
             </div>
             <button
               type="button"
               onClick={() => setErrorBanner(null)}
-              className="text-rose-400 hover:text-white p-1.5 min-h-[36px] min-w-[36px] flex items-center justify-center shrink-0"
+              className="text-bordeaux-light hover:text-ice-white p-1.5 min-h-[36px] min-w-[36px] flex items-center justify-center shrink-0 cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -647,60 +647,61 @@ export default function App() {
                 }`}
               >
                 {/* Operator Subnav Header */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-900 border border-slate-800 rounded-xl px-3.5 sm:px-4 py-3">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="p-2 rounded-lg bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 shrink-0">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-deep-teal-card border border-teal-line rounded-xl px-4 py-3.5">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="p-2 rounded-lg bg-petrol/60 border border-teal-line-strong text-custard shrink-0">
                       <ShieldCheck className="w-4 h-4" />
                     </div>
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
-                        <h2 className="text-xs font-bold text-white uppercase tracking-wider">
+                        <h2 className="text-sm font-bold text-ice-white tracking-tight">
                           Operator Command Console
                         </h2>
+                        <span className="text-subtle-teal" aria-hidden="true">·</span>
                         {isCallActive ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-emerald-500/10 text-emerald-300 border border-emerald-500/30">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping"></span>
-                            <span>ACTIVE ({activeSession?.status.toUpperCase()})</span>
+                          <span className="inline-flex items-center gap-1.5 text-[11px] font-mono font-semibold text-aurora tabular-nums">
+                            <span className="w-1.5 h-1.5 rounded-full bg-aurora animate-ping"></span>
+                            <span>Active ({activeSession?.status})</span>
                           </span>
                         ) : (
-                          <span className="text-[10px] text-slate-500 font-mono">
-                            STANDBY
+                          <span className="text-[11px] text-custard/80 font-mono">
+                            Standby
                           </span>
                         )}
                       </div>
-                      <p className="text-[11px] text-slate-400 leading-snug mt-0.5">
+                      <p className="text-xs text-cream/75 leading-snug mt-0.5">
                         {activeSession?.status === 'awaiting-operator'
-                          ? 'Caller code received — Pending your manual approval or rejection'
+                          ? 'Caller code received — awaiting your manual approval or rejection'
                           : 'Control calls, trigger live voice cues, and supervise keypad streams'}
                       </p>
                     </div>
                   </div>
 
                   {/* Operator Subtab Switcher */}
-                  <div className="grid grid-cols-2 sm:flex items-center gap-1 bg-slate-950 p-1 rounded-lg border border-slate-800 text-xs w-full sm:w-auto shrink-0">
+                  <div className="grid grid-cols-2 sm:flex items-center gap-1 bg-tuxedo p-1 rounded-lg border border-teal-line text-xs w-full sm:w-auto shrink-0">
                     <button
                       type="button"
                       onClick={() => setOperatorTab('live')}
-                      className={`min-h-[38px] sm:min-h-[32px] flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md font-medium transition-all whitespace-nowrap cursor-pointer ${
+                      className={`min-h-[38px] sm:min-h-[32px] flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                         operatorTab === 'live'
-                          ? 'bg-indigo-600 text-white shadow-sm font-semibold'
-                          : 'text-slate-400 hover:text-white'
+                          ? 'bg-signal-orange text-tuxedo font-bold shadow-sm'
+                          : 'text-muted-mist hover:text-ice-white'
                       }`}
                     >
                       <Activity className="w-3.5 h-3.5 shrink-0" />
                       <span>Live Controls</span>
                       {isCallActive && (
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+                        <span className={`w-1.5 h-1.5 rounded-full ${operatorTab === 'live' ? 'bg-tuxedo' : 'bg-aurora'}`}></span>
                       )}
                     </button>
 
                     <button
                       type="button"
                       onClick={() => setOperatorTab('setup')}
-                      className={`min-h-[38px] sm:min-h-[32px] flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md font-medium transition-all whitespace-nowrap cursor-pointer ${
+                      className={`min-h-[38px] sm:min-h-[32px] flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                         operatorTab === 'setup'
-                          ? 'bg-indigo-600 text-white shadow-sm font-semibold'
-                          : 'text-slate-400 hover:text-white'
+                          ? 'bg-signal-orange text-tuxedo font-bold shadow-sm'
+                          : 'text-muted-mist hover:text-ice-white'
                       }`}
                     >
                       <PhoneCall className="w-3.5 h-3.5 shrink-0" />
@@ -710,10 +711,10 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setOperatorTab('both')}
-                      className={`hidden 2xl:flex items-center gap-1.5 px-3 py-1.5 rounded-md font-medium transition-all whitespace-nowrap cursor-pointer ${
+                      className={`hidden 2xl:flex items-center gap-1.5 px-3 py-1.5 rounded-md font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                         operatorTab === 'both'
-                          ? 'bg-indigo-600 text-white shadow-sm font-semibold'
-                          : 'text-slate-400 hover:text-white'
+                          ? 'bg-signal-orange text-tuxedo font-bold shadow-sm'
+                          : 'text-muted-mist hover:text-ice-white'
                       }`}
                       title="Display both Setup and Live Telemetry side-by-side"
                     >

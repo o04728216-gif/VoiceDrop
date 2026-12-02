@@ -75,7 +75,7 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
           particleCount: 45,
           spread: 60,
           origin: { y: 0.6 },
-          colors: ['#4f46e5', '#10b981', '#06b6d4'],
+          colors: ['#EA6A20', '#2BD999', '#F4D35E', '#7CC5D6'],
         });
       } catch (e) {
         // Fallback
@@ -119,49 +119,49 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
     switch (status) {
       case 'ringing':
         return (
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-300 border border-amber-500/30">
-            <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping"></span>
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-lemon/15 text-lemon border border-lemon/40">
+            <span className="w-2 h-2 rounded-full bg-lemon animate-ping"></span>
             Ringing Recipient
           </span>
         );
       case 'initiating':
       case 'queued':
         return (
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-cyan-500/10 text-cyan-400 border border-cyan-500/30">
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-petrol/40 text-petrol-mist border border-petrol-bright/50">
             <Activity className="w-3.5 h-3.5 animate-spin" />
             Connecting Route...
           </span>
         );
       case 'in-progress':
         return (
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 font-bold">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-aurora/15 text-aurora border border-aurora/40">
+            <span className="w-2 h-2 rounded-full bg-aurora animate-pulse"></span>
             Call Connected
           </span>
         );
       case 'collecting-input':
         return (
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-indigo-500/10 text-indigo-300 border border-indigo-500/30">
-            <Radio className="w-3.5 h-3.5 animate-pulse text-indigo-400" />
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-petrol/45 text-custard border border-petrol-bright/55">
+            <Radio className="w-3.5 h-3.5 animate-pulse text-signal-orange-soft" />
             Awaiting Code Keypress
           </span>
         );
       case 'awaiting-operator':
         return (
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/40 font-bold animate-pulse">
-            <PauseCircle className="w-3.5 h-3.5 text-amber-400" />
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-lemon/20 text-lemon border border-lemon/50 animate-pulse">
+            <PauseCircle className="w-3.5 h-3.5 text-lemon" />
             Caller On Hold (Your Decision)
           </span>
         );
       case 'completed':
         return session?.codeStatus === 'valid' ? (
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-bold">
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-aurora/15 text-aurora border border-aurora/35">
             <CheckCircle2 className="w-3.5 h-3.5" />
             Verified &amp; Completed
           </span>
         ) : (
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">
-            <PhoneOff className="w-3.5 h-3.5 text-slate-400" />
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-tuxedo text-muted-mist border border-teal-line">
+            <PhoneOff className="w-3.5 h-3.5 text-subtle-teal" />
             Call Ended
           </span>
         );
@@ -169,7 +169,7 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
       case 'busy':
       case 'no-answer':
         return (
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-rose-500/10 text-rose-400 border border-rose-500/30">
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-bordeaux/25 text-bordeaux-light border border-bordeaux-light/45">
             <AlertTriangle className="w-3.5 h-3.5" />
             {session?.codeStatus === 'max_exceeded'
               ? 'Max Retries Exceeded'
@@ -182,7 +182,7 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
         );
       default:
         return (
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-slate-800 text-slate-400">
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-tuxedo text-muted-mist border border-teal-line">
             Standby
           </span>
         );
@@ -237,25 +237,25 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
       : '/api/twiml/gather';
 
   return (
-    <div className="flex flex-col h-full bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-sm">
+    <div className="flex flex-col h-full bg-deep-teal-card border border-teal-line rounded-xl overflow-hidden">
       {/* Session Top Bar */}
-      <div className="p-4 border-b border-slate-800 bg-slate-900/80 flex flex-wrap items-center justify-between gap-3">
+      <div className="p-4 border-b border-teal-line bg-deep-teal/85 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <div className="p-2 rounded-lg bg-indigo-500/10 border border-indigo-500/20 text-indigo-400">
+          <div className="p-2 rounded-lg bg-petrol/45 border border-petrol-bright/50 text-signal-orange-soft">
             <Activity className="w-4 h-4" />
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h2 className="text-sm font-bold text-white tracking-tight">
+              <h2 className="text-sm font-bold text-ice-white tracking-tight">
                 Live Operator Control Console
               </h2>
               {session && (
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-tuxedo text-custard/80 border border-teal-line">
                   {session.id.slice(0, 14)}...
                 </span>
               )}
             </div>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-muted-mist">
               {session
                 ? `Target: ${session.to} • Mode: ${
                     session.verificationMode === 'manual'
@@ -269,14 +269,14 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
 
         <div className="flex flex-wrap items-center gap-2">
           {session?.answeredBy === 'voicemail' && (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-orange-500/15 text-orange-300 border border-orange-500/40">
-              <Voicemail className="w-3.5 h-3.5 text-orange-400" />
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-signal-orange/20 text-signal-orange-soft border border-signal-orange/50">
+              <Voicemail className="w-3.5 h-3.5 text-signal-orange-soft" />
               <span>Voicemail (Prompts Muted)</span>
             </span>
           )}
           {session?.answeredBy === 'human' && (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-300 border border-emerald-500/30">
-              <UserCheck className="w-3.5 h-3.5 text-emerald-400" />
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-aurora/15 text-aurora border border-aurora/35">
+              <UserCheck className="w-3.5 h-3.5 text-aurora" />
               <span>
                 {session.humanPickedUpAfterVoicemail
                   ? 'Human Picked Up (After VM)'
@@ -285,8 +285,8 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
             </span>
           )}
           {isCallActive && session?.recordCall !== false && (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono font-bold bg-rose-500/10 text-rose-300 border border-rose-500/30">
-              <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping"></span>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono font-bold bg-bordeaux/30 text-bordeaux-light border border-bordeaux-light/45">
+              <span className="w-2 h-2 rounded-full bg-bordeaux-light animate-ping"></span>
               <span>REC</span>
             </span>
           )}
@@ -296,7 +296,7 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
           {isCallActive && (
             <button
               onClick={onEndCall}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition-all shadow-sm"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-bordeaux hover:bg-bordeaux-hover text-ice-white text-xs font-semibold transition-all cursor-pointer"
               title="Hangup Call"
             >
               <PhoneOff className="w-3.5 h-3.5" />
@@ -307,7 +307,7 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
           {session?.isSimulated && isCallActive && (
             <button
               onClick={onOpenSimulator}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-all shadow-sm shadow-indigo-600/20 animate-pulse"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-petrol hover:bg-petrol-bright border border-petrol-bright/60 text-ice-white text-xs font-semibold transition-all animate-pulse cursor-pointer"
               title="Open Recipient Phone"
             >
               <Smartphone className="w-3.5 h-3.5" />
@@ -319,32 +319,32 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
 
       {!session ? (
         /* Standby state */
-        <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-slate-400">
-          <div className="w-14 h-14 rounded-2xl bg-slate-950 border border-slate-800 flex items-center justify-center mb-3 text-indigo-400">
-            <KeyRound className="w-7 h-7 opacity-80" />
+        <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-muted-mist">
+          <div className="w-14 h-14 rounded-2xl bg-tuxedo border border-teal-line flex items-center justify-center mb-3 text-signal-orange-soft">
+            <KeyRound className="w-7 h-7 opacity-90" />
           </div>
-          <h3 className="text-sm font-semibold text-slate-200 mb-1">
+          <h3 className="text-sm font-semibold text-ice-white mb-1">
             No Active Code Collection Session
           </h3>
-          <p className="text-xs text-slate-400 max-w-sm leading-relaxed mb-6">
+          <p className="text-xs text-muted-mist max-w-sm leading-relaxed mb-6">
             Configure your target, launch the call, and use the live buttons to control whether the code is approved, rejected, or put on hold.
           </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 max-w-xl text-left w-full">
-            <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
-              <span className="text-[10px] uppercase font-bold text-indigo-400">Control 1</span>
-              <p className="text-xs text-slate-200 font-medium mt-1">Manual Authority</p>
-              <p className="text-[11px] text-slate-500 mt-0.5">You decide if code is correct</p>
+            <div className="p-3 rounded-xl bg-tuxedo border border-teal-line">
+              <span className="text-[10px] uppercase font-bold text-signal-orange-soft">Control 1</span>
+              <p className="text-xs text-ice-white font-medium mt-1">Manual Authority</p>
+              <p className="text-[11px] text-muted-mist mt-0.5">You decide if code is correct</p>
             </div>
-            <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
-              <span className="text-[10px] uppercase font-bold text-amber-400">Control 2</span>
-              <p className="text-xs text-slate-200 font-medium mt-1">Hold &amp; Cue Buttons</p>
-              <p className="text-[11px] text-slate-500 mt-0.5">Say "Kindly hold" or "Incorrect"</p>
+            <div className="p-3 rounded-xl bg-tuxedo border border-teal-line">
+              <span className="text-[10px] uppercase font-bold text-lemon">Control 2</span>
+              <p className="text-xs text-ice-white font-medium mt-1">Hold &amp; Cue Buttons</p>
+              <p className="text-[11px] text-muted-mist mt-0.5">Say "Kindly hold" or "Incorrect"</p>
             </div>
-            <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
-              <span className="text-[10px] uppercase font-bold text-emerald-400">Control 3</span>
-              <p className="text-xs text-slate-200 font-medium mt-1">Speak Custom Audio</p>
-              <p className="text-[11px] text-slate-500 mt-0.5">Type any message to caller</p>
+            <div className="p-3 rounded-xl bg-tuxedo border border-teal-line">
+              <span className="text-[10px] uppercase font-bold text-aurora">Control 3</span>
+              <p className="text-xs text-ice-white font-medium mt-1">Speak Custom Audio</p>
+              <p className="text-[11px] text-muted-mist mt-0.5">Type any message to caller</p>
             </div>
           </div>
         </div>
@@ -353,16 +353,16 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
         <div className="flex-1 flex flex-col p-4 gap-4 overflow-y-auto">
           {/* VOICEMAIL / ANSWERING MACHINE ALERT BANNER */}
           {session.answeredBy === 'voicemail' && (
-            <div className="p-3.5 rounded-xl bg-orange-950/40 border border-orange-500/50 flex flex-wrap items-center justify-between gap-3 shadow-sm">
+            <div className="p-3.5 rounded-xl bg-signal-orange/12 border border-signal-orange/45 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-start gap-2.5 max-w-2xl">
-                <div className="p-2 rounded-lg bg-orange-500/20 text-orange-300 shrink-0">
+                <div className="p-2 rounded-lg bg-signal-orange/20 text-signal-orange-soft shrink-0">
                   <Voicemail className="w-4 h-4" />
                 </div>
                 <div>
-                  <h4 className="text-xs font-bold text-orange-200 uppercase tracking-wide">
+                  <h4 className="text-xs font-bold text-custard uppercase tracking-wide">
                     Voicemail Machine Detected — Bot Greetings &amp; Prompts Muted
                   </h4>
-                  <p className="text-xs text-orange-300/90 mt-0.5 leading-snug">
+                  <p className="text-xs text-cream/85 mt-0.5 leading-snug">
                     Automated voicemail{session.amdRawResult ? ` (${session.amdRawResult})` : ''} answered. Spoken messages will NEVER play to the machine, while voice/DTMF listening &amp; recording remain active from 0:00. If a live human picks up the phone, immediate pickup greeting starts automatically.
                   </p>
                 </div>
@@ -373,7 +373,7 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
                   <button
                     type="button"
                     onClick={() => onOperatorAction?.('start_human_greeting')}
-                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shadow-sm"
+                    className="px-3 py-1.5 rounded-lg bg-aurora hover:bg-aurora/90 text-tuxedo text-xs font-extrabold flex items-center gap-1.5 transition-all cursor-pointer"
                     title="Override and start playing greeting if you hear a live human pick up"
                   >
                     <UserCheck className="w-3.5 h-3.5" />
@@ -383,7 +383,7 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
                   <button
                     type="button"
                     onClick={onEndCall}
-                    className="px-3 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shadow-sm"
+                    className="px-3 py-1.5 rounded-lg bg-signal-orange hover:bg-signal-orange-hover text-tuxedo text-xs font-extrabold flex items-center gap-1.5 transition-all cursor-pointer"
                   >
                     <PhoneOff className="w-3.5 h-3.5" />
                     <span>Hang Up Voicemail</span>
@@ -395,19 +395,19 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
 
           {/* POST-VOICEMAIL LIVE HUMAN PICKUP BANNER */}
           {session.answeredBy === 'human' && session.humanPickedUpAfterVoicemail && (
-            <div className="p-3 rounded-xl bg-emerald-950/40 border border-emerald-500/40 flex items-center gap-2.5 text-xs text-emerald-200">
-              <UserCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+            <div className="p-3 rounded-xl bg-aurora/10 border border-aurora/35 flex items-center gap-2.5 text-xs text-cream">
+              <UserCheck className="w-4 h-4 text-aurora shrink-0" />
               <span>
-                <strong className="text-emerald-300">Live Human Picked Up After Voicemail:</strong> Immediate pickup greeting &amp; code prompt started automatically while continuing full-call recording.
+                <strong className="text-aurora">Live Human Picked Up After Voicemail:</strong> Immediate pickup greeting &amp; code prompt started automatically while continuing full-call recording.
               </span>
             </div>
           )}
 
           {/* Audio Waveform bar */}
           {isCallActive && (
-            <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 flex items-center justify-between">
-              <div className="flex items-center gap-2.5 text-xs text-slate-300">
-                <Volume2 className="w-4 h-4 text-cyan-400 animate-pulse" />
+            <div className="bg-tuxedo border border-teal-line rounded-xl p-3 flex items-center justify-between">
+              <div className="flex items-center gap-2.5 text-xs text-cream">
+                <Volume2 className="w-4 h-4 text-petrol-mist animate-pulse" />
                 <span className="font-medium">
                   {session.status === 'ringing'
                     ? 'Ringing recipient line...'
@@ -438,7 +438,7 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
                   <span
                     key={i}
                     className={`w-1 ${heightClass} ${
-                      session.answeredBy === 'voicemail' ? 'bg-orange-400/70' : 'bg-indigo-500'
+                      session.answeredBy === 'voicemail' ? 'bg-signal-orange/80' : 'bg-aurora'
                     } rounded-full animate-pulse`}
                   ></span>
                 ))}
@@ -447,35 +447,35 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
           )}
 
           {/* REAL-TIME DIGIT DISPLAY (UP TO 16 DIGITS • # TO SUBMIT) */}
-          <div className="bg-slate-950 border border-slate-800 rounded-xl p-5 text-center">
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-3 text-xs text-slate-400">
+          <div className="bg-tuxedo border border-teal-line rounded-xl p-5 text-center">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3 text-xs text-muted-mist">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-semibold uppercase tracking-wider text-slate-300">
+                <span className="font-semibold uppercase tracking-wider text-custard">
                   Keypad Code Stream ({displayDigits ? `${displayDigits.length} Digits` : `Up to ${maxDigits} Digits • # Submit`})
                 </span>
                 {displayDigits && session.submittedViaPound && (
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 font-semibold">
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-signal-orange/15 text-signal-orange-soft border border-signal-orange/35 font-semibold">
                     # Submitted
                   </span>
                 )}
                 {session.expectedCode && (
-                  <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-950/60 text-emerald-400 border border-emerald-500/30 font-semibold flex items-center gap-1">
+                  <span className="text-[11px] font-mono tabular-nums px-2 py-0.5 rounded bg-aurora/10 text-aurora border border-aurora/30 font-semibold flex items-center gap-1">
                     <ShieldCheck className="w-3 h-3" />
                     <span>Reference: [{session.expectedCode}]</span>
                   </span>
                 )}
               </div>
 
-              <span className="font-mono text-xs">
+              <span className="font-mono tabular-nums text-xs">
                 {session.attempts ? (
-                  <span className="text-amber-400 font-semibold flex items-center gap-1">
+                  <span className="text-lemon font-semibold flex items-center gap-1">
                     <RotateCcw className="w-3 h-3" />
                     <span>Attempt {session.attempts}/{session.maxAttempts || 3}</span>
                   </span>
                 ) : isAwaitingOperator ? (
-                  <span className="text-amber-400 font-bold animate-pulse">Decision Pending</span>
+                  <span className="text-lemon font-bold animate-pulse">Decision Pending</span>
                 ) : (
-                  <span>Awaiting Input</span>
+                  <span className="text-subtle-teal">Awaiting Input</span>
                 )}
               </span>
             </div>
@@ -495,18 +495,18 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
                 return (
                   <div
                     key={i}
-                    className={`${sizeClasses} rounded-xl border flex items-center justify-center font-mono font-bold transition-all ${
+                    className={`${sizeClasses} rounded-xl border flex items-center justify-center font-mono tabular-nums font-bold transition-all ${
                       isValidState
-                        ? 'bg-slate-900 border-emerald-500 text-emerald-400 shadow-md shadow-emerald-500/10'
+                        ? 'bg-deep-teal border-aurora text-aurora'
                         : isAwaitingOperator
-                        ? 'bg-slate-900 border-amber-500 text-amber-300 shadow-lg shadow-amber-500/20 ring-2 ring-amber-500/30'
+                        ? 'bg-deep-teal border-lemon text-lemon ring-2 ring-lemon/30'
                         : isInvalidState && digit
-                        ? 'bg-slate-900 border-rose-500 text-rose-400 shadow-md shadow-rose-500/10'
+                        ? 'bg-deep-teal border-bordeaux-light text-bordeaux-light'
                         : digit
-                        ? 'bg-slate-900 border-indigo-500 text-white shadow-md'
+                        ? 'bg-deep-teal border-signal-orange text-ice-white'
                         : isNext
-                        ? 'bg-slate-900/60 border-indigo-500 ring-2 ring-indigo-500/30 text-slate-600 animate-pulse'
-                        : 'bg-slate-900/30 border-slate-800 text-slate-700'
+                        ? 'bg-deep-teal/70 border-petrol-bright ring-2 ring-petrol-bright/35 text-petrol-mist animate-pulse'
+                        : 'bg-deep-teal/30 border-teal-line text-subtle-teal'
                     }`}
                   >
                     {digit || (isNext ? '•' : '—')}
@@ -518,28 +518,28 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
             {/* Result status banner */}
             <div className="mt-3">
               {isValidState ? (
-                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 text-xs font-bold">
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-aurora/15 text-aurora border border-aurora/35 text-xs font-bold">
                   <CheckCircle2 className="w-4 h-4" />
                   <span>Code Approved: [{captured || pendingCode}] &bull; Confirmation Message Spoken</span>
                 </div>
               ) : isAwaitingOperator ? (
-                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 text-xs font-bold animate-pulse">
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-lemon/15 text-lemon border border-lemon/40 text-xs font-bold animate-pulse">
                   <PauseCircle className="w-4 h-4" />
                   <span>Caller Entered [{pendingCode}] ({pendingCode?.length || 0} digits) &bull; Waiting for your decision below</span>
                 </div>
               ) : isInvalidState ? (
-                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-500/10 text-rose-400 border border-rose-500/30 text-xs font-semibold animate-pulse">
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-bordeaux/25 text-bordeaux-light border border-bordeaux-light/40 text-xs font-semibold animate-pulse">
                   <AlertTriangle className="w-4 h-4" />
                   <span>
                     Attempt {session.attempts}: Code Marked Incorrect &bull; Retry Voice Prompt Playing
                   </span>
                 </div>
               ) : isCallActive ? (
-                <span className="text-xs text-slate-400">
+                <span className="text-xs text-muted-mist">
                   Recipient is on the call. Waiting for keypad input (up to {maxDigits} digits, or press # to send)...
                 </span>
               ) : (
-                <span className="text-xs text-slate-500">
+                <span className="text-xs text-subtle-teal">
                   Call ended. Final: {captured || 'None'}
                 </span>
               )}
@@ -548,20 +548,20 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
 
           {/* PRIMARY OPERATOR DECISION DECK (Approve / Reject) */}
           {isCallActive && isAwaitingOperator && (
-            <div className="p-4 rounded-xl bg-slate-950 border-2 border-indigo-500 shadow-xl space-y-3">
+            <div className="p-4 rounded-xl bg-tuxedo border-2 border-lemon space-y-3">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <span className="w-3 h-3 rounded-full bg-amber-400 animate-ping"></span>
-                  <h3 className="text-xs font-bold text-white uppercase tracking-wider">
-                    Caller Entered Code: <span className="font-mono text-amber-300 text-sm">[{pendingCode}]</span>
+                  <span className="w-3 h-3 rounded-full bg-lemon animate-ping"></span>
+                  <h3 className="text-xs font-bold text-ice-white uppercase tracking-wider">
+                    Caller Entered Code: <span className="font-mono tabular-nums text-lemon text-sm">[{pendingCode}]</span>
                   </h3>
                 </div>
-                <span className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                <span className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded bg-lemon/20 text-lemon border border-lemon/40">
                   Caller Waiting on Hold
                 </span>
               </div>
 
-              <p className="text-xs text-slate-300 leading-relaxed">
+              <p className="text-xs text-cream leading-relaxed">
                 You have manual authority over this call. Choose whether to accept the code or reject it and ask the caller to try again:
               </p>
 
@@ -569,7 +569,7 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
                 <button
                   type="button"
                   onClick={() => onOperatorAction?.('approve')}
-                  className="py-3 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs uppercase flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/30 transition-all cursor-pointer active:scale-[0.98]"
+                  className="py-3 px-4 rounded-lg bg-aurora hover:bg-aurora/90 text-tuxedo font-extrabold text-xs uppercase flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-[0.98]"
                 >
                   <CheckCircle2 className="w-4 h-4" />
                   <span>Approve (Code Correct)</span>
@@ -578,7 +578,7 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
                 <button
                   type="button"
                   onClick={() => onOperatorAction?.('reject')}
-                  className="py-3 px-4 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs uppercase flex items-center justify-center gap-2 shadow-lg shadow-rose-600/30 transition-all cursor-pointer active:scale-[0.98]"
+                  className="py-3 px-4 rounded-lg bg-bordeaux hover:bg-bordeaux-hover text-ice-white font-extrabold text-xs uppercase flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-[0.98]"
                 >
                   <AlertTriangle className="w-4 h-4" />
                   <span>Reject (Code Incorrect &bull; Retry)</span>
@@ -589,19 +589,19 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
 
           {/* LIVE CALL AUDIO INFLUENCER & CANNED SPEECH TRIGGERS */}
           {isCallActive && (
-            <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
+            <div className="p-4 rounded-xl bg-tuxedo border border-teal-line space-y-3">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <Volume2 className="w-4 h-4 text-indigo-400" />
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-200">
+                  <Volume2 className="w-4 h-4 text-signal-orange-soft" />
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-custard">
                     Influence Call Audio (Canned Speech Triggers)
                   </h4>
                 </div>
-                <span className="text-[10px] text-slate-500 font-mono">Real-time TTS triggers</span>
+                <span className="text-[10px] text-subtle-teal font-mono">Real-time TTS triggers</span>
               </div>
 
               {isVoicemailMuted && (
-                <div className="p-2.5 rounded-lg bg-orange-950/30 border border-orange-500/30 text-[11px] text-orange-200 flex items-center justify-between gap-2">
+                <div className="p-2.5 rounded-lg bg-signal-orange/12 border border-signal-orange/40 text-[11px] text-custard flex items-center justify-between gap-2">
                   <span>
                     Spoken prompts are muted so nothing plays into the Voicemail Machine. Controls unlock automatically as soon as a live human picks up.
                   </span>
@@ -614,10 +614,10 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
                   type="button"
                   disabled={!hasInputtedCode || isVoicemailMuted}
                   onClick={() => onOperatorAction?.('hold')}
-                  className={`py-2 px-3 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 transition-all shadow-sm ${
+                  className={`py-2 px-3 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 transition-all ${
                     hasInputtedCode && !isVoicemailMuted
-                      ? 'bg-slate-900 hover:bg-slate-850 border-slate-700 text-amber-300 cursor-pointer active:scale-[0.98]'
-                      : 'bg-slate-900/40 border-slate-800/80 text-slate-600 cursor-not-allowed'
+                      ? 'bg-deep-teal hover:bg-deep-teal-hover border-lemon/45 text-lemon cursor-pointer active:scale-[0.98]'
+                      : 'bg-deep-teal/35 border-teal-line text-subtle-teal cursor-not-allowed'
                   }`}
                   title={
                     isVoicemailMuted
@@ -629,7 +629,7 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
                 >
                   <PauseCircle
                     className={`w-3.5 h-3.5 ${
-                      hasInputtedCode && !isVoicemailMuted ? 'text-amber-400' : 'text-slate-600'
+                      hasInputtedCode && !isVoicemailMuted ? 'text-lemon' : 'text-subtle-teal'
                     }`}
                   />
                   <span>{hasInputtedCode ? '"Kindly Hold / Please Wait"' : 'Hold (After Code Input)'}</span>
@@ -639,10 +639,10 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
                   type="button"
                   disabled={isVoicemailMuted}
                   onClick={() => onOperatorAction?.('incorrect_prompt')}
-                  className={`py-2 px-3 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 transition-all shadow-sm ${
+                  className={`py-2 px-3 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 transition-all ${
                     !isVoicemailMuted
-                      ? 'bg-slate-900 hover:bg-slate-850 border-slate-700 text-rose-300 cursor-pointer active:scale-[0.98]'
-                      : 'bg-slate-900/40 border-slate-800/80 text-slate-600 cursor-not-allowed'
+                      ? 'bg-deep-teal hover:bg-deep-teal-hover border-bordeaux-light/45 text-bordeaux-light cursor-pointer active:scale-[0.98]'
+                      : 'bg-deep-teal/35 border-teal-line text-subtle-teal cursor-not-allowed'
                   }`}
                   title={
                     isVoicemailMuted
@@ -651,7 +651,7 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
                   }
                 >
                   <AlertTriangle
-                    className={`w-3.5 h-3.5 ${!isVoicemailMuted ? 'text-rose-400' : 'text-slate-600'}`}
+                    className={`w-3.5 h-3.5 ${!isVoicemailMuted ? 'text-bordeaux-light' : 'text-subtle-teal'}`}
                   />
                   <span>"Password / Code Incorrect"</span>
                 </button>
@@ -660,10 +660,10 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
                   type="button"
                   disabled={isVoicemailMuted}
                   onClick={() => onOperatorAction?.('custom_cue', session.script)}
-                  className={`py-2 px-3 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 transition-all shadow-sm ${
+                  className={`py-2 px-3 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 transition-all ${
                     !isVoicemailMuted
-                      ? 'bg-slate-900 hover:bg-slate-850 border-slate-700 text-indigo-300 cursor-pointer active:scale-[0.98]'
-                      : 'bg-slate-900/40 border-slate-800/80 text-slate-600 cursor-not-allowed'
+                      ? 'bg-deep-teal hover:bg-deep-teal-hover border-petrol-bright/55 text-petrol-mist cursor-pointer active:scale-[0.98]'
+                      : 'bg-deep-teal/35 border-teal-line text-subtle-teal cursor-not-allowed'
                   }`}
                   title={
                     isVoicemailMuted
@@ -672,7 +672,7 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
                   }
                 >
                   <RotateCcw
-                    className={`w-3.5 h-3.5 ${!isVoicemailMuted ? 'text-indigo-400' : 'text-slate-600'}`}
+                    className={`w-3.5 h-3.5 ${!isVoicemailMuted ? 'text-petrol-mist' : 'text-subtle-teal'}`}
                   />
                   <span>"Repeat Code Request"</span>
                 </button>
@@ -680,7 +680,7 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
 
               {/* Custom Spoken Text Broadcaster ("Say to Caller Now") */}
               <form onSubmit={handleSendCustomCue} className="pt-1">
-                <label className="text-[11px] font-semibold text-slate-300 block mb-1">
+                <label className="text-[11px] font-semibold text-custard block mb-1">
                   Say Custom Message to Caller Now
                 </label>
                 <div className="flex items-center gap-2">
@@ -694,12 +694,12 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
                         ? 'Bot speech muted for Voicemail until a live human picks up...'
                         : "Type anything you want the caller to hear (e.g. 'One moment, checking records')..."
                     }
-                    className="flex-1 py-1.5 px-3 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 disabled:opacity-50"
+                    className="flex-1 py-1.5 px-3 bg-deep-teal border border-teal-line-strong rounded-lg text-xs text-ice-white placeholder-subtle-teal focus:outline-none focus:border-signal-orange disabled:opacity-50"
                   />
                   <button
                     type="submit"
                     disabled={!customCueText.trim() || isSendingCue || isVoicemailMuted}
-                    className="py-1.5 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-800 disabled:text-slate-600 text-white font-semibold text-xs flex items-center gap-1.5 shrink-0 transition-all cursor-pointer shadow-sm"
+                    className="py-1.5 px-3 rounded-lg bg-signal-orange hover:bg-signal-orange-hover disabled:bg-deep-teal disabled:text-subtle-teal disabled:border disabled:border-teal-line text-tuxedo font-bold text-xs flex items-center gap-1.5 shrink-0 transition-all cursor-pointer"
                   >
                     <Send className="w-3.5 h-3.5" />
                     <span>Speak to Caller</span>
@@ -715,21 +715,21 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
             session.capturedSpeech ||
             session.recordingUrl ||
             session.recordingStatus === 'recording') && (
-            <div className="bg-slate-950 border border-slate-800 rounded-xl p-3.5 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800">
+            <div className="bg-tuxedo border border-teal-line rounded-xl p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-teal-line">
                 <div className="flex items-center gap-2">
-                  <Mic className={`w-3.5 h-3.5 ${session.isRecipientSpeaking ? 'text-emerald-400 animate-pulse' : 'text-cyan-400'}`} />
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-200">
+                  <Mic className={`w-3.5 h-3.5 ${session.isRecipientSpeaking ? 'text-aurora animate-pulse' : 'text-petrol-mist'}`} />
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-custard">
                     Caller Voice &amp; Talks + HD Audio Recording
                   </h4>
                   {isCallActive && session.isRecipientSpeaking && (
-                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-mono font-semibold text-emerald-300">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping"></span>
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-aurora/15 border border-aurora/35 text-[10px] font-mono font-semibold text-aurora">
+                      <span className="w-1.5 h-1.5 rounded-full bg-aurora animate-ping"></span>
                       Speaking...
                     </span>
                   )}
                 </div>
-                <span className="text-[10px] font-mono text-slate-400">
+                <span className="text-[10px] font-mono tabular-nums text-muted-mist">
                   {session.recordingUrl
                     ? `HD Audio Ready${
                         session.recordingDuration ? ` (${session.recordingDuration}s)` : ''
@@ -754,24 +754,24 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
                       key={item.id}
                       className={`p-2 rounded-lg text-xs flex items-start justify-between gap-2 transition-colors ${
                         item.isPartial
-                          ? 'bg-cyan-950/45 border border-cyan-400/50'
-                          : 'bg-cyan-950/25 border border-cyan-500/25'
+                          ? 'bg-petrol/45 border border-petrol-bright/70'
+                          : 'bg-petrol/25 border border-petrol-bright/40'
                       }`}
                     >
-                      <div className="text-cyan-200 flex items-start gap-1.5 flex-wrap">
+                      <div className="text-cream flex items-start gap-1.5 flex-wrap">
                         {item.isPartial && (
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-500/20 text-[9px] font-mono font-bold text-cyan-300 uppercase tracking-wider shrink-0 mt-0.5">
-                            <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-ping"></span>
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-aurora/15 text-[9px] font-mono font-bold text-aurora uppercase tracking-wider shrink-0 mt-0.5">
+                            <span className="w-1.5 h-1.5 rounded-full bg-aurora animate-ping"></span>
                             Live
                           </span>
                         )}
-                        <span className="font-semibold text-cyan-400">Caller:</span>
+                        <span className="font-semibold text-petrol-mist">Caller:</span>
                         <span>
                           "{item.text}
                           {item.isPartial ? '...' : ''}"
                         </span>
                       </div>
-                      <span className="text-[10px] font-mono text-slate-500 shrink-0">
+                      <span className="text-[10px] font-mono tabular-nums text-subtle-teal shrink-0">
                         {new Date(item.timestamp).toLocaleTimeString()}
                       </span>
                     </div>
@@ -779,23 +779,23 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
                   {isCallActive &&
                     session.isRecipientSpeaking &&
                     !speechTranscripts.some((t) => t.isPartial) && (
-                      <div className="p-2 rounded-lg bg-emerald-950/30 border border-emerald-500/30 text-xs text-emerald-300 flex items-center gap-2">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping"></span>
+                      <div className="p-2 rounded-lg bg-aurora/10 border border-aurora/35 text-xs text-aurora flex items-center gap-2">
+                        <span className="w-1.5 h-1.5 rounded-full bg-aurora animate-ping"></span>
                         <span className="italic">Recipient is speaking...</span>
                       </div>
                     )}
                   <div ref={speechEndRef} />
                 </div>
               ) : session.capturedSpeech ? (
-                <div className="p-2 rounded-lg bg-cyan-950/25 border border-cyan-500/25 text-xs text-cyan-200">
-                  <span className="font-semibold text-cyan-400 mr-1.5">Caller:</span>
+                <div className="p-2 rounded-lg bg-petrol/25 border border-petrol-bright/40 text-xs text-cream">
+                  <span className="font-semibold text-petrol-mist mr-1.5">Caller:</span>
                   <span>"{session.capturedSpeech}"</span>
                 </div>
               ) : isCallActive ? (
-                <p className={`text-xs italic ${session.isRecipientSpeaking ? 'text-emerald-300 flex items-center gap-2' : 'text-slate-500'}`}>
+                <p className={`text-xs italic ${session.isRecipientSpeaking ? 'text-aurora flex items-center gap-2' : 'text-subtle-teal'}`}>
                   {session.isRecipientSpeaking ? (
                     <>
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping"></span>
+                      <span className="w-1.5 h-1.5 rounded-full bg-aurora animate-ping"></span>
                       <span>Recipient is speaking...</span>
                     </>
                   ) : (
@@ -806,7 +806,7 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
 
               {/* Playable Call Recording Bar */}
               {session.recordingUrl ? (
-                <div className="pt-1.5 border-t border-slate-800/80">
+                <div className="pt-1.5 border-t border-teal-line">
                   <CompactAudioPlayer
                     src={session.recordingUrl}
                     durationHint={session.recordingDuration || session.duration}
@@ -814,8 +814,8 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
                   />
                 </div>
               ) : !isCallActive && session.recordingStatus === 'recording' ? (
-                <div className="pt-1.5 border-t border-slate-800/80 flex items-center gap-2 text-[11px] font-mono text-amber-300">
-                  <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping"></span>
+                <div className="pt-1.5 border-t border-teal-line flex items-center gap-2 text-[11px] font-mono text-lemon">
+                  <span className="w-2 h-2 rounded-full bg-lemon animate-ping"></span>
                   <span>Grabbing &amp; optimizing HD call recording...</span>
                 </div>
               ) : null}
@@ -823,11 +823,11 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
           )}
 
           {/* Event Stream Log */}
-          <div className="flex-1 flex flex-col bg-slate-950 border border-slate-800 rounded-xl p-4 min-h-[180px]">
-            <div className="flex items-center justify-between mb-2.5 pb-2 border-b border-slate-800">
+          <div className="flex-1 flex flex-col bg-tuxedo border border-teal-line rounded-xl p-4 min-h-[180px]">
+            <div className="flex items-center justify-between mb-2.5 pb-2 border-b border-teal-line">
               <div className="flex items-center gap-2">
-                <Clock className="w-3.5 h-3.5 text-indigo-400" />
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                <Clock className="w-3.5 h-3.5 text-signal-orange-soft" />
+                <h4 className="text-xs font-bold uppercase tracking-wider text-custard">
                   Live Event Stream
                 </h4>
               </div>
@@ -835,16 +835,16 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
               <div className="flex items-center gap-2">
                 <button
                   onClick={copyTranscript}
-                  className="flex items-center gap-1 text-[11px] text-slate-400 hover:text-slate-200 transition-colors"
+                  className="flex items-center gap-1 text-[11px] text-muted-mist hover:text-ice-white transition-colors cursor-pointer"
                 >
-                  {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                  {copied ? <Check className="w-3 h-3 text-aurora" /> : <Copy className="w-3 h-3" />}
                   <span>{copied ? 'Copied' : 'Copy'}</span>
                 </button>
                 <button
                   onClick={() => setShowTwimlModal(true)}
-                  className="flex items-center gap-1 text-[11px] text-slate-400 hover:text-slate-200 transition-colors"
+                  className="flex items-center gap-1 text-[11px] text-muted-mist hover:text-ice-white transition-colors cursor-pointer"
                 >
-                  <FileCode className="w-3 h-3 text-indigo-400" />
+                  <FileCode className="w-3 h-3 text-petrol-mist" />
                   <span>{carrierXmlLabel}</span>
                 </button>
               </div>
@@ -852,39 +852,39 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
 
             <div className="flex-1 space-y-1.5 overflow-y-auto pr-1 max-h-[220px]">
               {session.events.length === 0 ? (
-                <p className="text-xs text-slate-500 italic py-2 text-center">Connecting...</p>
+                <p className="text-xs text-subtle-teal italic py-2 text-center">Connecting...</p>
               ) : (
                 session.events.map((evt) => (
                   <div
                     key={evt.id}
                     className={`p-2 rounded-lg border text-xs flex items-center justify-between ${
                       evt.type === 'error'
-                        ? 'bg-rose-950/40 border-rose-500/30 text-rose-300'
+                        ? 'bg-bordeaux/25 border-bordeaux-light/45 text-bordeaux-light'
                         : evt.type === 'amd' && evt.title.includes('Voicemail')
-                        ? 'bg-orange-950/40 border-orange-500/40 text-orange-200'
+                        ? 'bg-signal-orange/15 border-signal-orange/45 text-signal-orange-soft'
                         : evt.type === 'speech'
-                        ? 'bg-cyan-950/35 border-cyan-500/30 text-cyan-200'
+                        ? 'bg-petrol/35 border-petrol-bright/50 text-cream'
                         : evt.type === 'recording'
-                        ? 'bg-indigo-950/40 border-indigo-500/30 text-indigo-200'
+                        ? 'bg-petrol/25 border-petrol-bright/40 text-petrol-mist'
                         : evt.title.includes('Approved') || (evt.type === 'dtmf' && evt.title.includes('Valid'))
-                        ? 'bg-emerald-950/40 border-emerald-500/30 text-emerald-300'
+                        ? 'bg-aurora/12 border-aurora/35 text-aurora'
                         : evt.title.includes('Hold') || evt.title.includes('Awaiting')
-                        ? 'bg-amber-950/40 border-amber-500/30 text-amber-300'
-                        : 'bg-slate-900 border-slate-850 text-slate-300'
+                        ? 'bg-lemon/12 border-lemon/35 text-lemon'
+                        : 'bg-deep-teal/70 border-teal-line text-cream'
                     }`}
                   >
                     <div className="min-w-0 pr-2">
                       <div>
-                        <span className="font-semibold text-slate-200 mr-2">[{evt.type.toUpperCase()}]</span>
+                        <span className="font-semibold text-ice-white mr-2">[{evt.type.toUpperCase()}]</span>
                         <span>{evt.title}</span>
                       </div>
                       {evt.type === 'error' && evt.description && (
-                        <p className="text-[11px] text-rose-200/80 mt-1 leading-snug break-words">
+                        <p className="text-[11px] text-cream/85 mt-1 leading-snug break-words">
                           {evt.description}
                         </p>
                       )}
                     </div>
-                    <span className="text-[10px] text-slate-500 font-mono shrink-0">
+                    <span className="text-[10px] text-subtle-teal font-mono tabular-nums shrink-0">
                       {new Date(evt.timestamp).toLocaleTimeString()}
                     </span>
                   </div>
@@ -898,20 +898,20 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
 
       {/* Carrier Voice XML Modal */}
       {showTwimlModal && session && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md">
-          <div className="bg-slate-900 border border-slate-800 rounded-xl max-w-lg w-full p-4 shadow-xl">
-            <div className="flex items-center justify-between mb-2 pb-2 border-b border-slate-800">
-              <h3 className="text-xs font-bold text-white uppercase">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-tuxedo/85 backdrop-blur-md">
+          <div className="bg-deep-teal-card border border-teal-line-strong rounded-xl max-w-lg w-full p-4">
+            <div className="flex items-center justify-between mb-2 pb-2 border-b border-teal-line">
+              <h3 className="text-xs font-bold text-ice-white uppercase">
                 Generated {carrierXmlLabel} ({(session.carrier || 'twilio').toUpperCase()})
               </h3>
               <button
                 onClick={() => setShowTwimlModal(false)}
-                className="text-xs px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded"
+                className="text-xs px-2.5 py-1 bg-tuxedo hover:bg-deep-teal-hover text-cream border border-teal-line rounded cursor-pointer"
               >
                 Close
               </button>
             </div>
-            <pre className="p-3 rounded-lg bg-slate-950 border border-slate-800 text-[11px] font-mono text-cyan-300 overflow-x-auto leading-relaxed">
+            <pre className="p-3 rounded-lg bg-tuxedo border border-teal-line text-[11px] font-mono text-petrol-mist overflow-x-auto leading-relaxed">
               {session.carrier === 'plivo'
                 ? `<?xml version="1.0" encoding="UTF-8"?>
 <Response>

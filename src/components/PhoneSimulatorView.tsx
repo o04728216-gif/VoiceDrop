@@ -736,17 +736,18 @@ export const PhoneSimulatorView: React.FC<PhoneSimulatorViewProps> = ({
   const isDone = session && (session.status === 'completed' || session.status === 'failed' || session.status === 'busy');
 
   const content = (
-    <div className="flex flex-col h-full bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-sm">
+    <div className="flex flex-col h-full bg-deep-teal-card border border-teal-line rounded-xl overflow-hidden">
       {/* Device Header Bar */}
-      <div className="p-3 border-b border-slate-800 bg-slate-900/90 flex items-center justify-between">
+      <div className="p-3 border-b border-teal-line bg-deep-teal flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <div className="p-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-400">
+          <div className="p-1.5 rounded-lg bg-petrol/60 border border-teal-line-strong text-aurora">
             <Smartphone className="w-3.5 h-3.5" />
           </div>
           <div>
-            <h3 className="text-xs font-bold text-white tracking-tight flex items-center gap-1.5">
+            <h3 className="text-xs font-bold text-ice-white tracking-tight flex items-center gap-2">
               <span>Receiver Phone</span>
-              <span className="text-[10px] font-normal px-1.5 py-0.2 rounded bg-slate-800 text-slate-300 font-mono">
+              <span className="text-subtle-teal" aria-hidden="true">·</span>
+              <span className="text-[11px] font-normal text-custard font-mono tabular-nums">
                 {session ? session.to : 'Ready'}
               </span>
             </h3>
@@ -757,7 +758,7 @@ export const PhoneSimulatorView: React.FC<PhoneSimulatorViewProps> = ({
           {onToggleDock && (
             <button
               onClick={onToggleDock}
-              className="p-1 text-slate-400 hover:text-white rounded hover:bg-slate-800 transition-colors"
+              className="p-1.5 text-muted-mist hover:text-ice-white rounded hover:bg-deep-teal-hover transition-colors cursor-pointer"
               title={isDocked ? 'Popout window' : 'Dock side-by-side'}
             >
               {isDocked ? <Maximize2 className="w-3.5 h-3.5" /> : <Minimize2 className="w-3.5 h-3.5" />}
@@ -766,7 +767,7 @@ export const PhoneSimulatorView: React.FC<PhoneSimulatorViewProps> = ({
           {onClose && (
             <button
               onClick={onClose}
-              className="p-1 text-slate-400 hover:text-white rounded hover:bg-slate-800 transition-colors"
+              className="p-1.5 text-muted-mist hover:text-ice-white rounded hover:bg-deep-teal-hover transition-colors cursor-pointer"
               title="Close phone"
             >
               <X className="w-3.5 h-3.5" />
@@ -776,16 +777,16 @@ export const PhoneSimulatorView: React.FC<PhoneSimulatorViewProps> = ({
       </div>
 
       {/* Embedded Phone Hardware Frame */}
-      <div className="flex-1 p-3 lg:p-4 flex items-center justify-center bg-slate-950/60 overflow-y-auto">
-        <div className="relative w-full max-w-[310px] rounded-[36px] border-[5px] border-slate-800 bg-slate-950 shadow-2xl flex flex-col justify-between overflow-hidden ring-1 ring-slate-700/80 min-h-[580px]">
+      <div className="flex-1 p-3 lg:p-4 flex items-center justify-center bg-tuxedo/70 overflow-y-auto">
+        <div className="relative w-full max-w-[310px] rounded-[36px] border-[5px] border-teal-line bg-tuxedo shadow-2xl flex flex-col justify-between overflow-hidden ring-1 ring-teal-line-strong/60 min-h-[580px]">
           {/* Top Notch with speaker and battery */}
-          <div className="pt-2.5 pb-1 flex justify-between items-center px-4 bg-slate-950 text-[10px] text-slate-400 font-mono">
+          <div className="pt-2.5 pb-1 flex justify-between items-center px-4 bg-tuxedo text-[10px] text-muted-mist font-mono tabular-nums">
             <span>9:41</span>
-            <div className="w-20 h-4 bg-black rounded-full flex items-center justify-between px-2 border border-slate-800">
-              <span className="w-1.5 h-1.5 rounded-full bg-slate-800"></span>
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+            <div className="w-20 h-4 bg-black rounded-full flex items-center justify-between px-2 border border-teal-line/60">
+              <span className="w-1.5 h-1.5 rounded-full bg-teal-line"></span>
+              <span className="w-1.5 h-1.5 rounded-full bg-aurora"></span>
             </div>
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1 text-cream/80">
               <Wifi className="w-2.5 h-2.5" />
               <Battery className="w-2.5 h-2.5" />
             </div>
@@ -797,25 +798,25 @@ export const PhoneSimulatorView: React.FC<PhoneSimulatorViewProps> = ({
               /* Standby Lockscreen Mode */
               <div className="flex-1 flex flex-col items-center justify-between py-6 text-center">
                 <div className="pt-4">
-                  <div className="w-12 h-12 rounded-2xl bg-slate-900 border border-slate-800 flex items-center justify-center mx-auto mb-2 text-indigo-400">
+                  <div className="w-12 h-12 rounded-2xl bg-deep-teal border border-teal-line-strong flex items-center justify-center mx-auto mb-2 text-signal-orange-soft">
                     <Shield className="w-6 h-6" />
                   </div>
-                  <h4 className="text-sm font-bold text-white">VoiceDrop Mobile</h4>
-                  <p className="text-[11px] text-slate-400 mt-0.5">Cellular Line Active</p>
+                  <h4 className="text-sm font-bold text-ice-white">VoiceDrop Mobile</h4>
+                  <p className="text-[11px] text-custard/80 mt-0.5">Cellular Line Active</p>
                 </div>
 
-                <div className="my-auto p-3 rounded-xl bg-slate-900/80 border border-slate-800 text-left w-full text-xs space-y-1.5">
-                  <div className="flex items-center justify-between text-[10px] text-slate-400">
-                    <span className="font-semibold text-slate-300">Target Line</span>
-                    <span className="text-emerald-400 font-mono">Ready</span>
+                <div className="my-auto p-3 rounded-xl bg-deep-teal border border-teal-line text-left w-full text-xs space-y-1.5">
+                  <div className="flex items-center justify-between text-[10px] text-muted-mist">
+                    <span className="font-semibold text-ice-white">Target Line</span>
+                    <span className="text-aurora font-mono">Ready</span>
                   </div>
-                  <p className="text-[11px] text-slate-300 leading-snug">
-                    Launch a call from the Operator panel on the left to test answering, code entry, and live audio cues.
+                  <p className="text-[11px] text-cream/85 leading-snug">
+                    Launch a call from the Operator panel on the left to test answering, keypad input, and live audio cues.
                   </p>
                 </div>
 
-                <div className="text-[10px] text-slate-500 font-mono">
-                  Simulated Terminal • Dual-Pane Active
+                <div className="text-[10px] text-subtle-teal font-mono">
+                  Simulated Terminal · Dual-Pane
                 </div>
               </div>
             ) : (
@@ -823,28 +824,28 @@ export const PhoneSimulatorView: React.FC<PhoneSimulatorViewProps> = ({
               <>
                 {/* Caller Info */}
                 <div className="text-center pt-1">
-                  <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 text-[10px] mb-1 font-mono">
+                  <div className="inline-flex items-center gap-1 text-petrol-mist text-[10px] mb-1 font-mono">
                     <Radio className="w-2.5 h-2.5 animate-pulse" />
                     <span>Inbound Receiver</span>
                   </div>
-                  <h4 className="text-sm font-bold text-white tracking-tight">VoiceDrop Telephony</h4>
-                  <p className="text-[11px] font-mono text-slate-400">{session.from}</p>
+                  <h4 className="text-sm font-bold text-ice-white tracking-tight">VoiceDrop Telephony</h4>
+                  <p className="text-[11px] font-mono tabular-nums text-custard/85">{session.from}</p>
 
-                  {/* Status pill */}
+                  {/* Status readout */}
                   <div className="mt-1.5">
                     {isRinging && (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-500/10 text-amber-300 border border-amber-500/30 animate-pulse">
+                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-md bg-lemon/15 text-lemon border border-lemon/40 animate-pulse">
                         Incoming Call...
                       </span>
                     )}
                     {isLive && (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 font-mono">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping"></span>
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded-md bg-aurora/12 text-aurora border border-aurora/40 font-mono tabular-nums">
+                        <span className="w-1.5 h-1.5 rounded-full bg-aurora animate-ping"></span>
                         {formatTimer(callDuration)}
                       </span>
                     )}
                     {isDone && (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-400">
+                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-muted-mist">
                         Call Ended
                       </span>
                     )}
@@ -854,27 +855,27 @@ export const PhoneSimulatorView: React.FC<PhoneSimulatorViewProps> = ({
                 {/* Prompt playback / Silent Voicemail Screening banner */}
                 {isLive && (
                   <div
-                    className={`my-1.5 p-2 rounded-xl border text-left ${
+                    className={`my-1.5 p-2 rounded-lg border text-left ${
                       session.answeredBy === 'voicemail'
-                        ? 'bg-orange-950/35 border-orange-500/40'
-                        : 'bg-slate-900 border-slate-800'
+                        ? 'bg-signal-orange/12 border-signal-orange/45'
+                        : 'bg-deep-teal border-teal-line'
                     }`}
                   >
-                    <div className="flex items-center justify-between text-[9px] text-slate-400 mb-0.5">
+                    <div className="flex items-center justify-between text-[9px] text-muted-mist mb-0.5">
                       {session.answeredBy === 'voicemail' ? (
-                        <span className="flex items-center gap-1 text-orange-300 font-semibold">
-                          <Voicemail className="w-2.5 h-2.5 text-orange-400" />
-                          <span>Voicemail Screening • Bot Audio Muted</span>
+                        <span className="flex items-center gap-1 text-signal-orange-soft font-semibold">
+                          <Voicemail className="w-2.5 h-2.5 text-signal-orange" />
+                          <span>Voicemail Screening · Muted</span>
                         </span>
                       ) : (
-                        <span className="flex items-center gap-1 text-indigo-300 font-medium">
-                          <Volume2 className="w-2.5 h-2.5 text-cyan-400 animate-bounce" />
+                        <span className="flex items-center gap-1 text-petrol-mist font-semibold">
+                          <Volume2 className="w-2.5 h-2.5 text-aurora animate-bounce" />
                           <span>{isSpeaking ? 'Playing Voice...' : 'Human Line Active'}</span>
                         </span>
                       )}
-                      <span className="font-mono text-slate-500">{session.voice}</span>
+                      <span className="font-mono text-subtle-teal">{session.voice}</span>
                     </div>
-                    <p className="text-[11px] text-slate-200 line-clamp-2 leading-tight font-medium">
+                    <p className="text-[11px] text-cream line-clamp-2 leading-tight font-medium">
                       {session.answeredBy === 'voicemail'
                         ? 'Silent listen & recording active. Say "Hello?" below or tap Human Picks Up to start greeting.'
                         : `"${currentPromptText || session.introGreeting}"`}
@@ -884,29 +885,28 @@ export const PhoneSimulatorView: React.FC<PhoneSimulatorViewProps> = ({
                       <button
                         type="button"
                         onClick={handleHumanPickupAfterVoicemail}
-                        className="mt-1.5 w-full py-1 px-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold flex items-center justify-center gap-1 transition-all cursor-pointer shadow-sm"
+                        className="mt-1.5 w-full py-1 px-2 rounded-md bg-aurora hover:bg-aurora/90 text-tuxedo text-[10px] font-bold flex items-center justify-center gap-1 transition-colors cursor-pointer"
                       >
                         <UserCheck className="w-3 h-3" />
-                        <span>Human Picks Up Phone (Start Greeting)</span>
+                        <span>Human Picks Up Phone</span>
                       </button>
                     )}
                   </div>
                 )}
 
-                {/* MULTI-DIGIT CODE ENTRY BAR (Up to 16 Digits • # Submits Immediately) */}
+                {/* MULTI-DIGIT INPUT BAR */}
                 {isLive && (
                   <div className="my-1 text-center">
-                    <div className="flex items-center justify-between text-[9px] uppercase font-semibold text-slate-400 mb-1 px-1">
+                    <div className="flex items-center justify-between text-[9px] font-semibold text-muted-mist mb-1 px-1">
                       <span>
-                        Code (1–{maxDigits} Digits,{' '}
-                        <code className="text-indigo-300 font-mono">#</code> Submit)
+                        Digits (1–{maxDigits},{' '}
+                        <code className="text-lemon font-mono">#</code> Submit)
                       </span>
-                      <span className="text-slate-500 font-mono">
+                      <span className="text-custard font-mono tabular-nums">
                         {(enteredDigits || session.pendingDigits || '').length}/{maxDigits}
                       </span>
                     </div>
 
-                    {/* Wrapped responsive digit slots supporting up to 16 digits */}
                     {(() => {
                       const activeStr = enteredDigits || session.pendingDigits || '';
                       const visibleCount = session.pendingDigits
@@ -925,18 +925,18 @@ export const PhoneSimulatorView: React.FC<PhoneSimulatorViewProps> = ({
                             return (
                               <div
                                 key={idx}
-                                className={`w-6 h-7.5 rounded-md border flex items-center justify-center font-mono font-bold text-sm transition-all ${
+                                className={`w-6 h-7.5 rounded-md border flex items-center justify-center font-mono tabular-nums font-bold text-sm transition-colors ${
                                   isValid
-                                    ? 'bg-slate-900 border-emerald-500 text-emerald-400 shadow-sm'
+                                    ? 'bg-deep-teal border-aurora text-aurora'
                                     : isInvalid
-                                    ? 'bg-slate-900 border-rose-500 text-rose-400 shadow-sm'
+                                    ? 'bg-deep-teal border-bordeaux-light text-bordeaux-light'
                                     : isWaiting
-                                    ? 'bg-slate-900 border-amber-500 text-amber-300 shadow-sm'
+                                    ? 'bg-deep-teal border-lemon text-lemon'
                                     : char
-                                    ? 'bg-slate-900 border-indigo-500 text-white shadow-sm'
+                                    ? 'bg-deep-teal border-signal-orange text-ice-white'
                                     : isCurrent
-                                    ? 'bg-slate-900 border-indigo-500 text-white animate-pulse'
-                                    : 'bg-slate-950 border-slate-800 text-slate-600'
+                                    ? 'bg-deep-teal border-signal-orange text-ice-white animate-pulse'
+                                    : 'bg-tuxedo-soft border-teal-line text-subtle-teal'
                                 }`}
                               >
                                 {char || '·'}
@@ -951,32 +951,32 @@ export const PhoneSimulatorView: React.FC<PhoneSimulatorViewProps> = ({
                     {attemptFeedback ? (
                       <div className="flex items-center justify-center gap-1 text-[10px] font-semibold py-0.5">
                         {attemptFeedback.type === 'valid' ? (
-                          <span className="text-emerald-400 flex items-center gap-1">
+                          <span className="text-aurora flex items-center gap-1">
                             <CheckCircle2 className="w-3 h-3" />
                             <span>{attemptFeedback.message}</span>
                           </span>
                         ) : attemptFeedback.type === 'waiting' ? (
-                          <span className="text-amber-300 flex items-center gap-1 animate-pulse">
+                          <span className="text-lemon flex items-center gap-1 animate-pulse">
                             <PauseCircle className="w-3 h-3" />
-                            <span>On Hold: Waiting for operator decision...</span>
+                            <span>On Hold: Waiting for operator...</span>
                           </span>
                         ) : attemptFeedback.type === 'invalid' ? (
-                          <span className="text-rose-400 flex items-center gap-1 animate-pulse">
+                          <span className="text-bordeaux-light flex items-center gap-1 animate-pulse">
                             <AlertTriangle className="w-3 h-3" />
-                            <span>{attemptFeedback.message} &bull; Try Again</span>
+                            <span>{attemptFeedback.message} · Try Again</span>
                           </span>
                         ) : (
-                          <span className="text-rose-400">{attemptFeedback.message}</span>
+                          <span className="text-bordeaux-light">{attemptFeedback.message}</span>
                         )}
                       </div>
                     ) : isSubmittingCode ? (
-                      <span className="text-[10px] text-indigo-400 font-semibold flex items-center justify-center gap-1">
-                        <span>Submitting code...</span>
+                      <span className="text-[10px] text-signal-orange-soft font-semibold flex items-center justify-center gap-1">
+                        <span>Submitting...</span>
                       </span>
                     ) : (
-                      <span className="text-[9px] text-slate-500">
-                        Dial any length up to {maxDigits}, press{' '}
-                        <code className="text-indigo-400 font-mono font-bold">#</code> to send immediately
+                      <span className="text-[9px] text-muted-mist">
+                        Dial up to {maxDigits} digits, press{' '}
+                        <code className="text-lemon font-mono font-bold">#</code> to send
                       </span>
                     )}
                   </div>
@@ -992,10 +992,10 @@ export const PhoneSimulatorView: React.FC<PhoneSimulatorViewProps> = ({
                           type="button"
                           disabled={isSubmittingCode}
                           onClick={() => handleKeyClick(k)}
-                          className={`h-8.5 rounded-lg font-bold font-mono text-sm border transition-all disabled:opacity-50 ${
+                          className={`h-8.5 rounded-lg font-bold font-mono tabular-nums text-sm border transition-colors disabled:opacity-50 cursor-pointer ${
                             k === '#' && enteredDigits.length >= 1
-                              ? 'bg-indigo-600 hover:bg-indigo-500 border-indigo-400 text-white shadow-sm'
-                              : 'bg-slate-900 hover:bg-slate-850 active:bg-indigo-600 border-slate-800 text-white'
+                              ? 'bg-signal-orange hover:bg-signal-orange-hover border-lemon text-tuxedo'
+                              : 'bg-deep-teal hover:bg-petrol/75 active:bg-signal-orange active:text-tuxedo border-teal-line text-ice-white'
                           }`}
                         >
                           {k}
@@ -1004,12 +1004,12 @@ export const PhoneSimulatorView: React.FC<PhoneSimulatorViewProps> = ({
                     </div>
 
                     {/* Backspace + Send # + Mic Voice Recording Controls */}
-                    <div className="flex items-center justify-center gap-1.5 mt-1 flex-wrap">
+                    <div className="flex items-center justify-center gap-1.5 mt-1.5 flex-wrap">
                       <button
                         type="button"
                         onClick={handleDeleteDigit}
                         disabled={enteredDigits.length === 0 || isSubmittingCode}
-                        className="flex items-center gap-1 px-2 py-0.5 rounded bg-slate-850 text-slate-300 hover:text-white border border-slate-700 text-[10px] disabled:opacity-30 cursor-pointer"
+                        className="flex items-center gap-1 px-2 py-0.5 rounded bg-deep-teal text-cream hover:text-ice-white border border-teal-line text-[10px] disabled:opacity-30 cursor-pointer"
                       >
                         <Delete className="w-3 h-3" />
                         <span>Delete</span>
@@ -1019,7 +1019,7 @@ export const PhoneSimulatorView: React.FC<PhoneSimulatorViewProps> = ({
                         <button
                           type="button"
                           onClick={() => submitFullCode(enteredDigits.slice(0, maxDigits), true)}
-                          className="flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white border border-indigo-400 text-[10px] font-bold cursor-pointer"
+                          className="flex items-center gap-1 px-2 py-0.5 rounded bg-signal-orange hover:bg-signal-orange-hover text-tuxedo border border-lemon text-[10px] font-bold cursor-pointer"
                         >
                           <span>Send # ({enteredDigits.length})</span>
                         </button>
@@ -1028,21 +1028,21 @@ export const PhoneSimulatorView: React.FC<PhoneSimulatorViewProps> = ({
                       <button
                         type="button"
                         onClick={toggleMicRecording}
-                        className={`flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-semibold transition-all cursor-pointer ${
+                        className={`flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-semibold transition-colors cursor-pointer ${
                           isMicRecording
-                            ? 'bg-rose-600/20 border-rose-500 text-rose-300 animate-pulse'
-                            : 'bg-cyan-950/50 border-cyan-500/40 text-cyan-300 hover:bg-cyan-900/40'
+                            ? 'bg-bordeaux/30 border-bordeaux-light text-bordeaux-light animate-pulse'
+                            : 'bg-petrol/50 border-petrol-bright text-petrol-mist hover:bg-petrol/80'
                         }`}
                         title="Record real microphone audio & transcribe voice into Call History"
                       >
                         {isMicRecording ? (
                           <>
-                            <MicOff className="w-3 h-3 text-rose-400" />
-                            <span>Stop &amp; Save Mic</span>
+                            <MicOff className="w-3 h-3 text-bordeaux-light" />
+                            <span>Stop Mic</span>
                           </>
                         ) : (
                           <>
-                            <Mic className="w-3 h-3 text-cyan-400" />
+                            <Mic className="w-3 h-3 text-petrol-mist" />
                             <span>Record Voice</span>
                           </>
                         )}
@@ -1056,12 +1056,12 @@ export const PhoneSimulatorView: React.FC<PhoneSimulatorViewProps> = ({
                         value={simulatedSpeechInput}
                         onChange={(e) => setSimulatedSpeechInput(e.target.value)}
                         placeholder="Speak / talk on line..."
-                        className="flex-1 px-2 py-1 rounded bg-slate-900 border border-slate-800 text-[10px] text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+                        className="flex-1 px-2 py-1 rounded bg-deep-teal border border-teal-line text-[10px] text-ice-white placeholder-subtle-teal focus:outline-none focus:border-petrol-mist"
                       />
                       <button
                         type="submit"
                         disabled={!simulatedSpeechInput.trim()}
-                        className="px-2 py-1 rounded bg-cyan-600 hover:bg-cyan-500 disabled:bg-slate-800 disabled:text-slate-600 text-white text-[10px] font-semibold flex items-center gap-1 cursor-pointer"
+                        className="px-2 py-1 rounded bg-petrol-bright hover:bg-petrol text-ice-white disabled:bg-deep-teal disabled:text-subtle-teal text-[10px] font-semibold flex items-center gap-1 cursor-pointer"
                         title="Send spoken words to call stream"
                       >
                         <Send className="w-2.5 h-2.5" />
@@ -1083,10 +1083,10 @@ export const PhoneSimulatorView: React.FC<PhoneSimulatorViewProps> = ({
                         }}
                         className="flex flex-col items-center gap-1 cursor-pointer"
                       >
-                        <div className="w-9 h-9 rounded-full bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center shadow-lg shadow-rose-600/30">
+                        <div className="w-9 h-9 rounded-full bg-bordeaux hover:bg-bordeaux-hover text-ice-white flex items-center justify-center shadow-lg">
                           <PhoneOff className="w-4 h-4" />
                         </div>
-                        <span className="text-[10px] text-slate-400">Decline</span>
+                        <span className="text-[10px] text-bordeaux-light">Decline</span>
                       </button>
 
                       <button
@@ -1094,20 +1094,20 @@ export const PhoneSimulatorView: React.FC<PhoneSimulatorViewProps> = ({
                         className="flex flex-col items-center gap-1 cursor-pointer"
                         title="Simulate Voicemail Service Answering"
                       >
-                        <div className="w-9 h-9 rounded-full bg-orange-600 hover:bg-orange-500 text-white flex items-center justify-center shadow-lg shadow-orange-600/30">
+                        <div className="w-9 h-9 rounded-full bg-signal-orange hover:bg-signal-orange-hover text-tuxedo flex items-center justify-center shadow-lg">
                           <Voicemail className="w-4 h-4" />
                         </div>
-                        <span className="text-[10px] text-orange-300 font-medium">Voicemail</span>
+                        <span className="text-[10px] text-signal-orange-soft font-medium">Voicemail</span>
                       </button>
 
                       <button
                         onClick={handleAnswerCall}
                         className="flex flex-col items-center gap-1 cursor-pointer"
                       >
-                        <div className="w-9 h-9 rounded-full bg-emerald-500 hover:bg-emerald-400 text-white flex items-center justify-center shadow-lg shadow-emerald-500/40 animate-bounce">
+                        <div className="w-9 h-9 rounded-full bg-aurora hover:bg-aurora/90 text-tuxedo flex items-center justify-center shadow-lg animate-bounce">
                           <Phone className="w-4 h-4" />
                         </div>
-                        <span className="text-[10px] text-emerald-400 font-semibold">Answer</span>
+                        <span className="text-[10px] text-aurora font-semibold">Answer</span>
                       </button>
                     </div>
                   )}
@@ -1122,7 +1122,7 @@ export const PhoneSimulatorView: React.FC<PhoneSimulatorViewProps> = ({
                           await stopAndUploadMicRecording(session.id);
                           await onSimulateEvent('hangup');
                         }}
-                        className="w-9 h-9 rounded-full bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center shadow-md cursor-pointer"
+                        className="w-9 h-9 rounded-full bg-bordeaux hover:bg-bordeaux-hover text-ice-white flex items-center justify-center shadow-md cursor-pointer"
                         title="End Call"
                       >
                         <PhoneOff className="w-4 h-4" />
@@ -1131,7 +1131,7 @@ export const PhoneSimulatorView: React.FC<PhoneSimulatorViewProps> = ({
                   )}
 
                   {isDone && (
-                    <div className="text-center text-xs text-slate-400">
+                    <div className="text-center text-xs text-muted-mist">
                       <span>Call Completed</span>
                     </div>
                   )}
@@ -1141,8 +1141,8 @@ export const PhoneSimulatorView: React.FC<PhoneSimulatorViewProps> = ({
           </div>
 
           {/* Bottom Home Indicator */}
-          <div className="pb-1.5 flex justify-center bg-slate-950">
-            <div className="w-24 h-1 bg-slate-700 rounded-full"></div>
+          <div className="pb-1.5 flex justify-center bg-tuxedo">
+            <div className="w-24 h-1 bg-teal-line-strong rounded-full"></div>
           </div>
         </div>
       </div>
@@ -1152,7 +1152,7 @@ export const PhoneSimulatorView: React.FC<PhoneSimulatorViewProps> = ({
   // If floating modal mode on small screens:
   if (!isDocked) {
     return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md">
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-tuxedo/85 backdrop-blur-md">
         <div className="relative w-full max-w-sm">
           {content}
         </div>

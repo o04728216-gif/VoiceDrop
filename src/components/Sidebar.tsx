@@ -58,32 +58,32 @@ export const Sidebar: React.FC<SidebarProps> = ({
       label: 'Code Collector',
       shortLabel: 'Collector',
       icon: KeyRound,
-      badge: isCallLive ? 'LIVE' : null,
-      badgeColor: 'bg-emerald-500 text-slate-950 font-bold',
+      meta: isCallLive ? 'Live' : null,
+      metaTone: 'text-aurora font-semibold',
     },
     {
       id: 'keypad' as NavTab,
       label: 'DTMF Keypad',
       shortLabel: 'Keypad',
       icon: Grid3X3,
-      badge: null,
-      badgeColor: '',
+      meta: null,
+      metaTone: '',
     },
     {
       id: 'history' as NavTab,
       label: 'Call Records',
       shortLabel: 'Records',
       icon: History,
-      badge: callsCount > 0 ? String(callsCount) : null,
-      badgeColor: 'bg-slate-800 text-slate-300',
+      meta: callsCount > 0 ? String(callsCount) : null,
+      metaTone: 'text-custard font-mono tabular-nums',
     },
     {
       id: 'settings' as NavTab,
       label: 'Carrier Settings',
       shortLabel: 'Carriers',
       icon: Sliders,
-      badge: activeCarrier.toUpperCase(),
-      badgeColor: 'bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 font-mono',
+      meta: activeCarrier.charAt(0).toUpperCase() + activeCarrier.slice(1),
+      metaTone: 'text-petrol-mist font-mono',
     },
   ];
 
@@ -100,16 +100,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const sidebarContent = (isDrawer: boolean) => (
     <div className="flex flex-col h-full">
       {/* Brand Header */}
-      <div className="p-4 border-b border-slate-800 flex items-center justify-between gap-2">
+      <div className="p-4 border-b border-teal-line flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
           <img
-            src="/favicon.svg?v=3"
+            src="/favicon.svg?v=4"
             alt="VoiceDrop"
             className="w-8 h-8 rounded-lg shadow-sm shrink-0"
           />
           <div className="min-w-0">
-            <div className="font-bold text-sm text-white tracking-tight truncate">VoiceDrop</div>
-            <div className="text-[11px] text-slate-400 truncate">Multi-Digit Telephony</div>
+            <div className="font-extrabold text-sm text-ice-white tracking-tight truncate">
+              VoiceDrop
+            </div>
+            <div className="text-[11px] text-custard/80 truncate">
+              Voice &amp; DTMF Console
+            </div>
           </div>
         </div>
 
@@ -118,7 +122,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             type="button"
             onClick={onCloseMobile}
             aria-label="Close navigation menu"
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg bg-slate-800 text-slate-300 hover:text-white border border-slate-700 transition-colors cursor-pointer"
+            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg bg-deep-teal-card text-cream hover:text-ice-white border border-teal-line transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -130,13 +134,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <button
           type="button"
           onClick={() => handleNavClick('dispatcher')}
-          className="m-3 mb-1 p-2.5 rounded-lg bg-emerald-950/60 border border-emerald-500/40 text-emerald-200 cursor-pointer hover:bg-emerald-950 transition-all flex items-center justify-between text-left"
+          className="m-3 mb-1 p-2.5 rounded-lg bg-aurora/12 border border-aurora/45 text-ice-white cursor-pointer hover:bg-aurora/18 transition-colors flex items-center justify-between text-left"
         >
           <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0"></span>
-            <div className="text-xs font-semibold">Active Call Live</div>
+            <span className="w-2 h-2 rounded-full bg-aurora animate-pulse shrink-0"></span>
+            <div className="text-xs font-semibold text-aurora">Active Call Live</div>
           </div>
-          <Activity className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+          <Activity className="w-3.5 h-3.5 text-aurora shrink-0" />
         </button>
       )}
 
@@ -151,24 +155,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
               key={item.id}
               type="button"
               onClick={() => handleNavClick(item.id)}
-              className={`w-full min-h-[42px] flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium transition-all cursor-pointer ${
+              className={`w-full min-h-[42px] flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                 isActive
-                  ? 'bg-indigo-600 text-white font-semibold shadow-sm'
-                  : 'text-slate-300 hover:text-white hover:bg-slate-800'
+                  ? 'bg-signal-orange text-tuxedo font-bold shadow-sm'
+                  : 'text-cream/85 hover:text-ice-white hover:bg-deep-teal-hover'
               }`}
             >
               <div className="flex items-center gap-2.5 min-w-0">
                 <Icon className="w-4 h-4 shrink-0" />
-                <span className="truncate">{item.label}</span>
+                <span className="truncate whitespace-nowrap">{item.label}</span>
               </div>
 
-              {item.badge && (
+              {item.meta && (
                 <span
-                  className={`text-[10px] px-1.5 py-0.5 rounded font-medium shrink-0 ml-2 ${
-                    isActive ? 'bg-white/20 text-white' : item.badgeColor
+                  className={`text-[11px] shrink-0 ml-2 whitespace-nowrap ${
+                    isActive ? 'text-tuxedo/85 font-bold' : item.metaTone
                   }`}
                 >
-                  {item.badge}
+                  {item.meta}
                 </span>
               )}
             </button>
@@ -176,9 +180,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
         })}
       </nav>
 
-      {/* Quick Controls — Positioned directly below Carrier Settings */}
-      <div className="mx-2.5 mt-1 pt-3 pb-4 border-t border-slate-800 space-y-2.5">
-        <div className="px-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+      {/* Session Controls — Directly below Carrier Settings */}
+      <div className="mx-2.5 mt-1 pt-3.5 pb-4 border-t border-teal-line space-y-3">
+        <div className="px-1 text-[11px] font-semibold text-custard/80">
           Session Controls
         </div>
 
@@ -186,21 +190,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <button
           type="button"
           onClick={handleSimulatorClick}
-          className="w-full min-h-[40px] py-2 px-3 rounded-lg bg-slate-800 hover:bg-slate-750 text-slate-200 text-xs font-medium flex items-center justify-center gap-2 border border-slate-700 transition-colors cursor-pointer"
+          className="w-full min-h-[40px] py-2 px-3 rounded-lg bg-petrol/45 hover:bg-petrol/75 text-ice-white text-xs font-semibold flex items-center justify-center gap-2 border border-teal-line-strong transition-colors cursor-pointer"
         >
-          <Smartphone className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+          <Smartphone className="w-3.5 h-3.5 text-signal-orange-soft shrink-0" />
           <span className="whitespace-nowrap">Phone Simulator</span>
         </button>
 
         {/* Mode Selector */}
-        <div className="grid grid-cols-2 gap-1 bg-slate-950 p-1 rounded-lg border border-slate-800 text-[11px]">
+        <div className="grid grid-cols-2 gap-1 bg-tuxedo p-1 rounded-lg border border-teal-line text-[11px]">
           <button
             type="button"
             onClick={() => onToggleMode('simulator')}
-            className={`min-h-[34px] py-1.5 rounded font-medium transition-all cursor-pointer ${
+            className={`min-h-[34px] py-1.5 rounded-md font-semibold transition-colors whitespace-nowrap cursor-pointer ${
               mode === 'simulator'
-                ? 'bg-indigo-600 text-white shadow-sm'
-                : 'text-slate-400 hover:text-slate-200'
+                ? 'bg-petrol-bright text-ice-white shadow-sm'
+                : 'text-muted-mist hover:text-ice-white'
             }`}
           >
             Simulator
@@ -208,10 +212,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <button
             type="button"
             onClick={() => onToggleMode('live')}
-            className={`min-h-[34px] py-1.5 rounded font-medium transition-all truncate px-1.5 cursor-pointer ${
+            className={`min-h-[34px] py-1.5 rounded-md font-semibold transition-colors truncate px-1.5 cursor-pointer ${
               mode === 'live'
-                ? 'bg-indigo-600 text-white shadow-sm'
-                : 'text-slate-400 hover:text-slate-200'
+                ? 'bg-aurora text-tuxedo font-bold shadow-sm'
+                : 'text-muted-mist hover:text-ice-white'
             }`}
           >
             {activeCarrier ? activeCarrier.charAt(0).toUpperCase() + activeCarrier.slice(1) : 'Carrier'}
@@ -219,26 +223,26 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         {/* Audio Toggle & Isolated Session Label */}
-        <div className="flex items-center justify-between gap-2 text-xs text-slate-400 pt-1 px-1">
+        <div className="flex items-center justify-between gap-2 text-xs text-muted-mist pt-1 px-1">
           <button
             type="button"
             onClick={onToggleSound}
-            className="min-h-[36px] flex items-center gap-1.5 text-slate-300 hover:text-white transition-colors cursor-pointer"
+            className="min-h-[36px] flex items-center gap-1.5 text-cream hover:text-ice-white transition-colors cursor-pointer"
           >
             {soundEnabled ? (
               <>
-                <Volume2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <Volume2 className="w-3.5 h-3.5 text-aurora shrink-0" />
                 <span className="whitespace-nowrap">Audio On</span>
               </>
             ) : (
               <>
-                <VolumeX className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                <VolumeX className="w-3.5 h-3.5 text-subtle-teal shrink-0" />
                 <span className="whitespace-nowrap">Muted</span>
               </>
             )}
           </button>
           <span
-            className="text-[10px] text-slate-500 font-mono truncate max-w-[105px]"
+            className="text-[11px] text-subtle-teal font-mono truncate max-w-[105px]"
             title="Isolated device session"
           >
             {deviceLabel || 'Private'}
@@ -251,7 +255,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   return (
     <>
       {/* Desktop Sticky Left Sidebar */}
-      <aside className="hidden md:flex md:w-60 bg-slate-900 border-r border-slate-800 flex-col shrink-0 select-none md:sticky md:top-0 md:h-screen md:overflow-y-auto">
+      <aside className="hidden md:flex md:w-60 bg-deep-teal border-r border-teal-line flex-col shrink-0 select-none md:sticky md:top-0 md:h-screen md:overflow-y-auto">
         {sidebarContent(false)}
       </aside>
 
@@ -259,11 +263,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {mobileOpen && (
         <div className="fixed inset-0 z-50 md:hidden flex">
           <div
-            className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm"
+            className="fixed inset-0 bg-tuxedo/80 backdrop-blur-sm"
             onClick={onCloseMobile}
             aria-hidden="true"
           />
-          <aside className="relative z-10 w-[280px] max-w-[85vw] h-full bg-slate-900 border-r border-slate-800 shadow-2xl overflow-y-auto select-none">
+          <aside className="relative z-10 w-[280px] max-w-[85vw] h-full bg-deep-teal border-r border-teal-line shadow-2xl overflow-y-auto select-none">
             {sidebarContent(true)}
           </aside>
         </div>
@@ -272,7 +276,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* Mobile Fixed Thumb-Zone Bottom Navigation Bar */}
       <nav
         aria-label="Primary mobile navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-slate-900/95 backdrop-blur-md border-t border-slate-800 pb-safe select-none"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-deep-teal/95 backdrop-blur-md border-t border-teal-line pb-safe select-none"
       >
         <div className="grid grid-cols-4 h-14">
           {navItems.map((item) => {
@@ -284,23 +288,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 type="button"
                 onClick={() => onSelectTab(item.id)}
                 className={`relative flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors cursor-pointer ${
-                  isActive ? 'text-indigo-400' : 'text-slate-400 hover:text-slate-200'
+                  isActive ? 'text-signal-orange-soft' : 'text-muted-mist hover:text-ice-white'
                 }`}
               >
                 <div className="relative">
                   <Icon className="w-5 h-5" />
                   {item.id === 'dispatcher' && isCallLive && (
-                    <span className="absolute -top-0.5 -right-1.5 w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                    <span className="absolute -top-0.5 -right-1.5 w-2 h-2 rounded-full bg-aurora animate-pulse" />
                   )}
                   {item.id === 'history' && callsCount > 0 && (
-                    <span className="absolute -top-1.5 -right-3 min-w-[16px] h-4 px-1 rounded-full bg-slate-800 border border-slate-700 text-[9px] font-mono text-slate-200 flex items-center justify-center">
+                    <span className="absolute -top-1.5 -right-3 min-w-[16px] h-4 px-1 rounded bg-tuxedo border border-teal-line text-[9px] font-mono tabular-nums text-custard flex items-center justify-center">
                       {callsCount > 99 ? '99+' : callsCount}
                     </span>
                   )}
                 </div>
                 <span className="leading-none truncate max-w-[74px]">{item.shortLabel}</span>
                 {isActive && (
-                  <span className="absolute top-0 left-3 right-3 h-0.5 bg-indigo-500 rounded-b-full" />
+                  <span className="absolute top-0 left-3 right-3 h-0.5 bg-signal-orange rounded-b-full" />
                 )}
               </button>
             );

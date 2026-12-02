@@ -1,20 +1,66 @@
 @import "tailwindcss";
 
 @theme {
-  --color-slate-750: #293548;
-  --color-slate-850: #172033;
+  /* Core Broadcast Console Neutrals: Tuxedo Black, Deep Teal, Petrol Blue */
+  --color-tuxedo: #0B1014;
+  --color-tuxedo-soft: #101920;
+  --color-deep-teal: #0D2429;
+  --color-deep-teal-card: #112F36;
+  --color-deep-teal-hover: #173E47;
+  --color-teal-line: #1E4D57;
+  --color-teal-line-strong: #2B6673;
+  --color-petrol: #1B4D5C;
+  --color-petrol-bright: #2B7387;
+  --color-petrol-mist: #7CC5D6;
+
+  /* Crisp & Warm Text Surfaces: Ice White, Cream, Custard Cream */
+  --color-ice-white: #F4FAFC;
+  --color-cream: #F5EFE2;
+  --color-custard: #EFE0B9;
+  --color-muted-mist: #9FB6B9;
+  --color-subtle-teal: #6F9197;
+
+  /* Expressive & Semantic Accents: Orange, Aurora Green, Bordeaux Red, Lemon Yellow */
+  --color-signal-orange: #EA6A20;
+  --color-signal-orange-hover: #F57C34;
+  --color-signal-orange-soft: #FFB07C;
+  --color-aurora: #2BD999;
+  --color-aurora-deep: #159467;
+  --color-bordeaux: #9E1F39;
+  --color-bordeaux-hover: #B82745;
+  --color-bordeaux-light: #F27B93;
+  --color-lemon: #F4D35E;
+  --color-lemon-deep: #D9B02B;
+
+  /* Legacy helper slots mapped cleanly into the new palette */
+  --color-slate-750: #173E47;
+  --color-slate-850: #101920;
+
+  /* Typography */
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 @layer base {
   html,
   body {
-    background-color: #090d16;
-    color: #f1f5f9;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    background-color: #0B1014;
+    color: #F4FAFC;
+    font-family: var(--font-sans);
+    letter-spacing: 0.005em;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     overflow-x: hidden;
     -webkit-tap-highlight-color: transparent;
+  }
+
+  button:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible,
+  a:focus-visible {
+    outline: 2px solid #F4D35E;
+    outline-offset: 2px;
   }
 }
 
@@ -30,18 +76,18 @@
   scrollbar-width: none;
 }
 
-/* Custom Scrollbar */
+/* Custom Scrollbar — Tuxedo Black track, Petrol Blue thumb */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: #090d16;
+  background: #0B1014;
 }
 ::-webkit-scrollbar-thumb {
-  background: #1e293b;
+  background: #1E4D57;
   border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #334155;
+  background: #2B7387;
 }
