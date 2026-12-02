@@ -159,7 +159,7 @@ export const CompactAudioPlayer: React.FC<CompactAudioPlayerProps> = ({
   return (
     <div
       onClick={(e) => e.stopPropagation()}
-      className={`inline-flex items-center gap-2 bg-tuxedo border border-teal-line rounded-lg ${
+      className={`inline-flex items-center gap-2 bg-slate-950 border border-slate-800 rounded-lg ${
         compact ? 'px-2 py-1.5 w-full max-w-[250px]' : 'px-3 py-2 w-full'
       }`}
     >
@@ -187,7 +187,7 @@ export const CompactAudioPlayer: React.FC<CompactAudioPlayerProps> = ({
         onClick={togglePlay}
         className={`${
           compact ? 'w-6 h-6' : 'w-7 h-7'
-        } rounded-md bg-signal-orange hover:bg-signal-orange-hover text-tuxedo flex items-center justify-center shrink-0 transition-colors cursor-pointer`}
+        } rounded-md bg-indigo-600 hover:bg-indigo-500 text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer`}
         title={isPlaying ? 'Pause recording' : 'Play recording'}
       >
         {isPlaying ? (
@@ -205,15 +205,15 @@ export const CompactAudioPlayer: React.FC<CompactAudioPlayerProps> = ({
           step={0.05}
           value={Math.min(currentTime, effectiveDuration || 1)}
           onChange={handleSeek}
-          className="w-full h-1 accent-signal-orange bg-deep-teal rounded-lg cursor-pointer"
+          className="w-full h-1 accent-indigo-500 bg-slate-800 rounded-lg cursor-pointer"
           aria-label="Seek call recording"
           data-progress={Math.round(progressPct)}
         />
-        <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-cream/80 leading-none">
+        <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-slate-400 leading-none">
           <span>
             {formatSeconds(currentTime)} / {formatSeconds(effectiveDuration)}
           </span>
-          {sizeLabel && <span className="text-aurora">{sizeLabel}</span>}
+          {sizeLabel && <span className="text-emerald-400">{sizeLabel}</span>}
         </div>
       </div>
 
@@ -225,8 +225,8 @@ export const CompactAudioPlayer: React.FC<CompactAudioPlayerProps> = ({
         }}
         className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold border transition-colors shrink-0 cursor-pointer flex items-center gap-0.5 ${
           hdBoost
-            ? 'bg-petrol/70 text-petrol-mist border-petrol-bright'
-            : 'bg-deep-teal text-subtle-teal border-teal-line'
+            ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40'
+            : 'bg-slate-900 text-slate-500 border-slate-800'
         }`}
         title="Toggle HD Voice Clarity Boost (24kHz wideband vocal enhancer)"
       >
@@ -238,7 +238,7 @@ export const CompactAudioPlayer: React.FC<CompactAudioPlayerProps> = ({
         href={downloadHref}
         download
         onClick={(e) => e.stopPropagation()}
-        className="p-1.5 rounded bg-deep-teal hover:bg-deep-teal-hover border border-teal-line text-cream hover:text-ice-white transition-colors shrink-0"
+        className="p-1.5 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 hover:text-white transition-colors shrink-0"
         title={`Download compact HD recording${sizeLabel ? ` (${sizeLabel})` : ''}`}
       >
         <Download className="w-3 h-3" />

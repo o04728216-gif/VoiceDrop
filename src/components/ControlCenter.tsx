@@ -480,19 +480,19 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
   };
 
   return (
-    <div className="bg-deep-teal-card border border-teal-line rounded-xl p-5 lg:p-6">
+    <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 lg:p-6">
       <form onSubmit={handleSubmit} className="space-y-4">
         {/* Header */}
-        <div className="flex items-center justify-between pb-3 border-b border-teal-line">
+        <div className="flex items-center justify-between pb-3 border-b border-slate-800">
           <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-lg bg-petrol/45 border border-petrol-bright/50 text-signal-orange-soft">
+            <div className="p-2 rounded-lg bg-indigo-500/15 border border-indigo-500/25 text-indigo-400">
               <KeyRound className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-sm font-bold text-ice-white tracking-tight">
+              <h2 className="text-sm font-bold text-white tracking-tight">
                 Code Collector Dispatcher
               </h2>
-              <p className="text-xs text-custard/80">
+              <p className="text-xs text-slate-400">
                 Live Operator Controls &bull; Interactive Voice Prompts
               </p>
             </div>
@@ -500,16 +500,16 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
 
           <div className="flex items-center gap-2">
             {mode === 'simulator' ? (
-              <div className="text-[11px] font-medium px-2.5 py-0.5 rounded-md bg-tuxedo text-custard border border-teal-line">
+              <div className="text-[11px] font-medium px-2.5 py-0.5 rounded-md bg-slate-950 text-slate-300 border border-slate-800">
                 Simulator Mode
               </div>
             ) : (
-              <div className="flex items-center gap-1.5 bg-tuxedo px-2 py-1 rounded-lg border border-teal-line text-xs">
-                <span className="text-[10px] text-custard/75 font-semibold uppercase">Carrier:</span>
+              <div className="flex items-center gap-1.5 bg-slate-950 px-2 py-1 rounded-lg border border-slate-800 text-xs">
+                <span className="text-[10px] text-slate-400 font-semibold uppercase">Carrier:</span>
                 <select
                   value={activeCarrier}
                   onChange={(e) => onChangeActiveCarrier && onChangeActiveCarrier(e.target.value as TelephonyCarrier)}
-                  className="bg-deep-teal border border-teal-line-strong rounded px-1.5 py-0.5 text-xs text-aurora font-semibold font-mono focus:outline-none focus:border-signal-orange"
+                  className="bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-xs text-emerald-400 font-semibold font-mono focus:outline-none focus:border-indigo-500"
                 >
                   <option value="twilio">Twilio</option>
                   <option value="plivo">Plivo</option>
@@ -523,13 +523,13 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
         </div>
 
         {/* Verification Authority Mode Selector */}
-        <div className="p-3 rounded-xl bg-tuxedo border border-teal-line space-y-2">
+        <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-ice-white flex items-center gap-1.5">
-              <SlidersHorizontal className="w-3.5 h-3.5 text-petrol-mist" />
+            <span className="text-xs font-semibold text-white flex items-center gap-1.5">
+              <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-400" />
               <span>Code Verification Mode</span>
             </span>
-            <span className="text-[10px] uppercase font-bold tracking-wider text-signal-orange-soft">
+            <span className="text-[10px] uppercase font-bold tracking-wider text-indigo-400">
               {verificationMode === 'manual' ? 'Live Manual Authority' : 'Auto Preset Match'}
             </span>
           </div>
@@ -540,15 +540,15 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
               onClick={() => setVerificationMode('manual')}
               className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
                 verificationMode === 'manual'
-                  ? 'bg-petrol/55 border-signal-orange text-ice-white ring-1 ring-signal-orange/35'
-                  : 'bg-deep-teal/70 border-teal-line text-muted-mist hover:text-ice-white hover:border-teal-line-strong'
+                  ? 'bg-indigo-600/15 border-indigo-500 text-white ring-1 ring-indigo-500/30'
+                  : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white hover:border-slate-700'
               }`}
             >
-              <div className={`flex items-center gap-1.5 font-bold text-xs ${verificationMode === 'manual' ? 'text-custard' : 'text-cream'}`}>
-                <UserCheck className="w-3.5 h-3.5 text-signal-orange-soft" />
+              <div className={`flex items-center gap-1.5 font-bold text-xs ${verificationMode === 'manual' ? 'text-white' : 'text-slate-300'}`}>
+                <UserCheck className="w-3.5 h-3.5 text-indigo-400" />
                 <span>Manual Operator (You)</span>
               </div>
-              <p className="text-[10px] text-muted-mist mt-0.5 leading-snug">
+              <p className="text-[10px] text-slate-400 mt-0.5 leading-snug">
                 You decide live if code is valid or invalid. Caller waits on hold.
               </p>
             </button>
@@ -558,15 +558,15 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
               onClick={() => setVerificationMode('auto')}
               className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
                 verificationMode === 'auto'
-                  ? 'bg-petrol/55 border-signal-orange text-ice-white ring-1 ring-signal-orange/35'
-                  : 'bg-deep-teal/70 border-teal-line text-muted-mist hover:text-ice-white hover:border-teal-line-strong'
+                  ? 'bg-indigo-600/15 border-indigo-500 text-white ring-1 ring-indigo-500/30'
+                  : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white hover:border-slate-700'
               }`}
             >
-              <div className={`flex items-center gap-1.5 font-bold text-xs ${verificationMode === 'auto' ? 'text-custard' : 'text-cream'}`}>
-                <Cpu className="w-3.5 h-3.5 text-petrol-mist" />
+              <div className={`flex items-center gap-1.5 font-bold text-xs ${verificationMode === 'auto' ? 'text-white' : 'text-slate-300'}`}>
+                <Cpu className="w-3.5 h-3.5 text-cyan-400" />
                 <span>Auto Match Preset</span>
               </div>
-              <p className="text-[10px] text-muted-mist mt-0.5 leading-snug">
+              <p className="text-[10px] text-slate-400 mt-0.5 leading-snug">
                 System automatically checks code against preset code.
               </p>
             </button>
@@ -574,14 +574,14 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
         </div>
 
         {/* Sub-navigation tabs between Main Setup and Voice Messages */}
-        <div className="flex items-center p-1 bg-tuxedo rounded-lg border border-teal-line text-xs">
+        <div className="flex items-center p-1 bg-slate-950 rounded-lg border border-slate-800 text-xs">
           <button
             type="button"
             onClick={() => setActiveTab('main')}
             className={`flex-1 py-1.5 px-3 rounded-md transition-all cursor-pointer ${
               activeTab === 'main'
-                ? 'bg-signal-orange text-tuxedo font-bold'
-                : 'text-muted-mist font-medium hover:text-cream'
+                ? 'bg-indigo-600 text-white font-bold'
+                : 'text-slate-400 font-medium hover:text-slate-200'
             }`}
           >
             Target &amp; Call Setup
@@ -591,14 +591,14 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
             onClick={() => setActiveTab('prompts')}
             className={`flex-1 py-1.5 px-3 rounded-md transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
               activeTab === 'prompts'
-                ? 'bg-signal-orange text-tuxedo font-bold'
-                : 'text-muted-mist font-medium hover:text-cream'
+                ? 'bg-indigo-600 text-white font-bold'
+                : 'text-slate-400 font-medium hover:text-slate-200'
             }`}
           >
             <MessageSquare className="w-3.5 h-3.5" />
             <span>Spoken Prompts &amp; Hold Audio</span>
             {isCustomEdited && (
-              <span className={`w-1.5 h-1.5 rounded-full ${activeTab === 'prompts' ? 'bg-tuxedo' : 'bg-aurora'}`} title="Custom prompts saved"></span>
+              <span className={`w-1.5 h-1.5 rounded-full ${activeTab === 'prompts' ? 'bg-white' : 'bg-emerald-400'}`} title="Custom prompts saved"></span>
             )}
           </button>
         </div>
@@ -608,8 +608,8 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
             {/* 1. Recipient Phone Number */}
             <div>
               <div className="flex items-center justify-between mb-1">
-                <label className="text-xs font-semibold text-custard">
-                  Recipient Phone Number (US) <span className="text-bordeaux-light">*</span>
+                <label className="text-xs font-semibold text-slate-300">
+                  Recipient Phone Number (US) <span className="text-rose-400">*</span>
                 </label>
                 {mode === 'simulator' && !rawPhone && (
                   <button
@@ -618,16 +618,16 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
                       setRawPhone('5553829104');
                       localStorage.setItem(STORAGE_KEYS.recipientPhone, '5553829104');
                     }}
-                    className="text-[11px] text-signal-orange-soft hover:text-signal-orange font-medium cursor-pointer"
+                    className="text-[11px] text-indigo-400 hover:text-indigo-300 font-medium cursor-pointer"
                   >
                     Fill Demo Number
                   </button>
                 )}
               </div>
               <div className="relative flex items-center">
-                <div className="absolute inset-y-0 left-0 pl-3 pr-2.5 flex items-center gap-1.5 pointer-events-none border-r border-teal-line select-none">
+                <div className="absolute inset-y-0 left-0 pl-3 pr-2.5 flex items-center gap-1.5 pointer-events-none border-r border-slate-800 select-none">
                   <span className="text-sm leading-none">🇺🇸</span>
-                  <span className="text-[11px] font-mono font-semibold text-custard/80">US</span>
+                  <span className="text-[11px] font-mono font-semibold text-slate-400">US</span>
                 </div>
                 <input
                   ref={phoneInputRef}
@@ -637,12 +637,12 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
                   value={rawPhone}
                   onChange={handlePhoneChange}
                   placeholder="Enter 10-digit number (e.g. 2125550199)"
-                  className={`w-full pl-[4.1rem] pr-28 py-2 bg-tuxedo border rounded-lg text-sm font-mono tabular-nums text-ice-white placeholder-subtle-teal focus:outline-none transition-all ${
+                  className={`w-full pl-[4.1rem] pr-28 py-2 bg-slate-950 border rounded-lg text-sm font-mono tabular-nums text-white placeholder-slate-500 focus:outline-none transition-all ${
                     phoneValidation.isValid
-                      ? 'border-aurora/55 focus:border-aurora'
+                      ? 'border-emerald-500/50 focus:border-emerald-400'
                       : rawPhone.length > 0
-                      ? 'border-bordeaux-light/60 focus:border-bordeaux-light'
-                      : 'border-teal-line focus:border-signal-orange'
+                      ? 'border-rose-500/60 focus:border-rose-400'
+                      : 'border-slate-800 focus:border-indigo-500'
                   }`}
                 />
                 <div className="absolute inset-y-0 right-0 pr-2.5 flex items-center gap-1.5 text-xs">
@@ -650,7 +650,7 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
                     <button
                       type="button"
                       onClick={handleClearPhone}
-                      className="p-1 rounded text-subtle-teal hover:text-ice-white hover:bg-deep-teal-hover transition-colors cursor-pointer"
+                      className="p-1 rounded text-slate-500 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
                       title="Clear phone number"
                     >
                       <X className="w-3.5 h-3.5" />
@@ -658,37 +658,37 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
                   )}
                   <div className="pointer-events-none flex items-center">
                     {phoneValidation.isValid ? (
-                      <span className="flex items-center gap-1 text-aurora font-semibold font-mono text-[11px]">
+                      <span className="flex items-center gap-1 text-emerald-400 font-semibold font-mono text-[11px]">
                         <CheckCircle className="w-3.5 h-3.5" />
                         <span>Valid</span>
                       </span>
                     ) : rawPhone.length > 0 ? (
-                      <span className="text-bordeaux-light text-[11px] font-medium flex items-center gap-1">
+                      <span className="text-rose-400 text-[11px] font-medium flex items-center gap-1">
                         <AlertCircle className="w-3.5 h-3.5" />
                         <span>Check #</span>
                       </span>
                     ) : (
-                      <Phone className="w-3.5 h-3.5 text-subtle-teal" />
+                      <Phone className="w-3.5 h-3.5 text-slate-500" />
                     )}
                   </div>
                 </div>
               </div>
               {phoneValidation.isValid ? (
-                <p className="text-[11px] text-aurora/90 font-mono tabular-nums mt-1">
+                <p className="text-[11px] text-emerald-400/90 font-mono tabular-nums mt-1">
                   Target E.164: {phoneValidation.e164} • +1 {phoneValidation.formattedNational}
                 </p>
               ) : rawPhone.length > 0 ? (
-                <p className="text-[11px] text-bordeaux-light mt-1">{phoneValidation.error}</p>
+                <p className="text-[11px] text-rose-400 mt-1">{phoneValidation.error}</p>
               ) : null}
             </div>
 
             {/* 2. Max Code Length (# Submits Immediately) */}
             <div>
               <div className="flex items-center justify-between mb-1.5">
-                <label className="text-xs font-semibold text-custard">
-                  Max Code Length (<code className="text-signal-orange-soft font-mono">#</code> Submits Immediately)
+                <label className="text-xs font-semibold text-slate-300">
+                  Max Code Length (<code className="text-indigo-400 font-mono">#</code> Submits Immediately)
                 </label>
-                <span className="text-[10px] font-mono text-petrol-mist">
+                <span className="text-[10px] font-mono text-cyan-400">
                   1–{numDigits} Digits Supported
                 </span>
               </div>
@@ -706,26 +706,26 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
                     onClick={() => handleDigitLengthChange(count)}
                     className={`py-2 px-2.5 rounded-lg border text-left transition-all cursor-pointer ${
                       numDigits === count
-                        ? 'bg-signal-orange text-tuxedo border-signal-orange font-bold'
-                        : 'bg-tuxedo text-cream border-teal-line hover:border-teal-line-strong hover:text-ice-white'
+                        ? 'bg-indigo-600 text-white border-indigo-500 font-bold'
+                        : 'bg-slate-950 text-slate-200 border-slate-800 hover:border-slate-700 hover:text-white'
                     }`}
                   >
                     <div className="text-xs font-bold font-mono">{label}</div>
-                    <div className={`text-[10px] truncate ${numDigits === count ? 'text-tuxedo/80 font-semibold' : 'text-muted-mist'}`}>
+                    <div className={`text-[10px] truncate ${numDigits === count ? 'text-indigo-100 font-semibold' : 'text-slate-400'}`}>
                       {sub}
                     </div>
                   </button>
                 ))}
               </div>
 
-              <div className="flex items-center justify-between gap-2 mt-2 text-[11px] text-muted-mist">
+              <div className="flex items-center justify-between gap-2 mt-2 text-[11px] text-slate-400">
                 <span>
-                  Captures any code as soon as <strong className="text-ice-white">#</strong> is pressed (e.g. 8 digits + <code className="text-signal-orange-soft">#</code>) or at <strong className="text-ice-white">{numDigits} digits</strong>.
+                  Captures any code as soon as <strong className="text-white">#</strong> is pressed (e.g. 8 digits + <code className="text-indigo-400">#</code>) or at <strong className="text-white">{numDigits} digits</strong>.
                 </span>
                 <select
                   value={numDigits}
                   onChange={(e) => handleDigitLengthChange(Number(e.target.value))}
-                  className="bg-tuxedo border border-teal-line rounded px-2 py-1 text-[11px] font-mono text-custard focus:outline-none focus:border-signal-orange shrink-0"
+                  className="bg-slate-950 border border-slate-800 rounded px-2 py-1 text-[11px] font-mono text-slate-300 focus:outline-none focus:border-indigo-500 shrink-0"
                   title="Custom maximum digit limit (4 to 16)"
                 >
                   {[4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16].map((n) => (
@@ -740,29 +740,29 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
             {/* 3. Immediate Pickup Message Preview */}
             <div>
               <div className="flex items-center justify-between mb-1">
-                <label className="text-xs font-semibold text-custard">
+                <label className="text-xs font-semibold text-slate-300">
                   Immediate Message on Pickup
                 </label>
-                <span className="text-[11px] text-subtle-teal">Plays first when recipient answers</span>
+                <span className="text-[11px] text-slate-500">Plays first when recipient answers</span>
               </div>
               <textarea
                 rows={2}
                 value={introGreeting}
                 onChange={(e) => setIntroGreeting(e.target.value)}
                 placeholder="Greeting spoken the instant the phone is answered..."
-                className="w-full p-2.5 bg-tuxedo border border-teal-line rounded-lg text-xs text-cream placeholder-subtle-teal focus:outline-none focus:border-signal-orange leading-relaxed resize-none"
+                className="w-full p-2.5 bg-slate-950 border border-slate-800 rounded-lg text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500 leading-relaxed resize-none"
               />
             </div>
 
             {/* 4. Post-Code Hold Message Spoken ONLY After Keypad Code Input */}
             {verificationMode === 'manual' ? (
-              <div className="p-3 rounded-xl bg-tuxedo border border-lemon/30 space-y-1.5">
+              <div className="p-3 rounded-xl bg-slate-950 border border-amber-500/30 space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <label className="text-xs font-semibold text-ice-white flex items-center gap-1.5">
-                    <PauseCircle className="w-3.5 h-3.5 text-lemon" />
+                  <label className="text-xs font-semibold text-white flex items-center gap-1.5">
+                    <PauseCircle className="w-3.5 h-3.5 text-amber-400" />
                     <span>Post-Code Hold Message</span>
                   </label>
-                  <span className="text-[10px] text-lemon font-mono font-semibold">
+                  <span className="text-[10px] text-amber-400 font-mono font-semibold">
                     Plays ONLY after code + # (up to {numDigits})
                   </span>
                 </div>
@@ -770,23 +770,23 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
                   type="text"
                   value={holdMessage}
                   onChange={(e) => setHoldMessage(e.target.value)}
-                  className="w-full px-3 py-1.5 bg-deep-teal border border-lemon/35 rounded-lg text-xs text-custard focus:outline-none focus:border-lemon"
+                  className="w-full px-3 py-1.5 bg-slate-900 border border-amber-500/30 rounded-lg text-xs text-slate-200 focus:outline-none focus:border-amber-400"
                 />
-                <p className="text-[11px] text-muted-mist leading-tight">
+                <p className="text-[11px] text-slate-400 leading-tight">
                   Played strictly after the caller submits their code (1–{numDigits} digits via # or max length) while awaiting your [Approve] or [Reject] decision.
                 </p>
               </div>
             ) : (
-              <div className="p-3 rounded-xl bg-tuxedo border border-aurora/30 space-y-2">
+              <div className="p-3 rounded-xl bg-slate-950 border border-emerald-500/30 space-y-2">
                 <div className="flex items-center justify-between">
-                  <label className="text-xs font-semibold text-ice-white flex items-center gap-1.5">
-                    <ShieldCheck className="w-3.5 h-3.5 text-aurora" />
+                  <label className="text-xs font-semibold text-white flex items-center gap-1.5">
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
                     <span>Preset Target Code (1–{numDigits} Digits)</span>
                   </label>
                   <button
                     type="button"
                     onClick={handleRandomizeCode}
-                    className="inline-flex items-center gap-1 text-[11px] text-signal-orange-soft hover:text-signal-orange font-medium cursor-pointer"
+                    className="inline-flex items-center gap-1 text-[11px] text-indigo-400 hover:text-indigo-300 font-medium cursor-pointer"
                   >
                     <RefreshCw className="w-3 h-3" />
                     <span>Randomize</span>
@@ -800,14 +800,14 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
                     value={expectedCode}
                     onChange={(e) => setExpectedCode(e.target.value.replace(/\D/g, '').slice(0, numDigits))}
                     placeholder={`1–${numDigits} digits`}
-                    className="w-full px-3 py-1.5 bg-deep-teal border border-teal-line-strong rounded-lg text-base font-mono tabular-nums font-bold tracking-widest text-aurora focus:outline-none focus:border-aurora"
+                    className="w-full px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-base font-mono tabular-nums font-bold tracking-widest text-emerald-400 focus:outline-none focus:border-emerald-400"
                   />
-                  <span className="text-xs text-muted-mist font-mono tabular-nums shrink-0">
+                  <span className="text-xs text-slate-400 font-mono tabular-nums shrink-0">
                     {expectedCode.length}/{numDigits} max
                   </span>
                 </div>
                 {!isExpectedCodeValid && (
-                  <p className="text-[11px] text-lemon">
+                  <p className="text-[11px] text-amber-400">
                     Preset code must be between 1 and {numDigits} digits.
                   </p>
                 )}
@@ -815,23 +815,23 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
             )}
 
             {/* 5. Voicemail Detection & Live Voice Recording */}
-            <div className="p-3 rounded-xl bg-tuxedo border border-teal-line space-y-2.5">
+            <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-2.5">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-ice-white">
+                <span className="text-xs font-semibold text-white">
                   Voicemail Detection &amp; Call Recording
                 </span>
-                <span className="text-[10px] font-mono text-aurora font-semibold">
+                <span className="text-[10px] font-mono text-emerald-400 font-semibold">
                   AMD + Speech Active
                 </span>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                <label className="flex items-center justify-between p-2 rounded-lg bg-deep-teal border border-teal-line cursor-pointer hover:border-teal-line-strong">
+                <label className="flex items-center justify-between p-2 rounded-lg bg-slate-900 border border-slate-800 cursor-pointer hover:border-slate-700">
                   <div>
-                    <span className="font-semibold text-cream block text-[11px]">
+                    <span className="font-semibold text-slate-200 block text-[11px]">
                       Record Voice &amp; Talks
                     </span>
-                    <span className="text-[10px] text-muted-mist">
+                    <span className="text-[10px] text-slate-400">
                       Save audio for Call History
                     </span>
                   </div>
@@ -839,16 +839,16 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
                     type="checkbox"
                     checked={recordCall}
                     onChange={(e) => setRecordCall(e.target.checked)}
-                    className="w-4 h-4 accent-signal-orange rounded cursor-pointer"
+                    className="w-4 h-4 accent-indigo-500 rounded cursor-pointer"
                   />
                 </label>
 
-                <label className="flex items-center justify-between p-2 rounded-lg bg-deep-teal border border-teal-line cursor-pointer hover:border-teal-line-strong">
+                <label className="flex items-center justify-between p-2 rounded-lg bg-slate-900 border border-slate-800 cursor-pointer hover:border-slate-700">
                   <div>
-                    <span className="font-semibold text-cream block text-[11px]">
+                    <span className="font-semibold text-slate-200 block text-[11px]">
                       Auto-End on Voicemail
                     </span>
-                    <span className="text-[10px] text-muted-mist">
+                    <span className="text-[10px] text-slate-400">
                       {autoHangupOnVoicemail
                         ? 'Hangs up if machine'
                         : 'Silent on VM (plays if human picks up)'}
@@ -858,7 +858,7 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
                     type="checkbox"
                     checked={autoHangupOnVoicemail}
                     onChange={(e) => setAutoHangupOnVoicemail(e.target.checked)}
-                    className="w-4 h-4 accent-lemon rounded cursor-pointer"
+                    className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
                   />
                 </label>
               </div>
@@ -866,22 +866,22 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
 
             {/* 5. Voice Engine Selection */}
             <div>
-              <label className="text-xs font-semibold text-custard block mb-1">
+              <label className="text-xs font-semibold text-slate-300 block mb-1">
                 Synthetic Voice Profile
               </label>
               <div className="relative">
                 <select
                   value={selectedVoice}
                   onChange={(e) => setSelectedVoice(e.target.value)}
-                  className="w-full py-1.5 px-3 bg-tuxedo border border-teal-line rounded-lg text-xs text-cream focus:outline-none focus:border-signal-orange appearance-none pr-8"
+                  className="w-full py-1.5 px-3 bg-slate-950 border border-slate-800 rounded-lg text-xs text-slate-200 focus:outline-none focus:border-indigo-500 appearance-none pr-8"
                 >
                   {VOICE_PROFILES.map((v) => (
-                    <option key={v.id} value={v.id} className="bg-deep-teal text-ice-white">
+                    <option key={v.id} value={v.id} className="bg-slate-900 text-white">
                       {v.name} ({v.accent})
                     </option>
                   ))}
                 </select>
-                <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none text-petrol-mist">
+                <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none text-indigo-400">
                   <Volume2 className="w-3.5 h-3.5" />
                 </div>
               </div>
@@ -891,13 +891,13 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
           /* PROMPTS & RETRY FLOW TAB */
           <div className="space-y-3.5">
             {/* Persistence Status Header */}
-            <div className="flex items-center justify-between pb-2 border-b border-teal-line">
+            <div className="flex items-center justify-between pb-2 border-b border-slate-800">
               <div className="flex items-center gap-2">
-                <span className="text-xs font-bold uppercase tracking-wider text-custard">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-300">
                   Custom Spoken Voice Prompts
                 </span>
                 {isCustomEdited && (
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-aurora/10 text-aurora border border-aurora/25 font-semibold">
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/25 font-semibold">
                     Saved &amp; Locked
                   </span>
                 )}
@@ -907,7 +907,7 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
                 <button
                   type="button"
                   onClick={handleResetPromptsToDefault}
-                  className="text-[11px] text-muted-mist hover:text-ice-white underline transition-colors cursor-pointer"
+                  className="text-[11px] text-slate-400 hover:text-white underline transition-colors cursor-pointer"
                 >
                   Reset Defaults
                 </button>
@@ -916,21 +916,21 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
 
             {/* Immediate Pickup Greeting */}
             <div>
-              <label className="text-xs font-semibold text-custard block mb-1">
+              <label className="text-xs font-semibold text-slate-300 block mb-1">
                 1. Message Spoken Immediately on Pickup
               </label>
               <textarea
                 rows={2}
                 value={introGreeting}
                 onChange={(e) => setIntroGreeting(e.target.value)}
-                className="w-full p-2.5 bg-tuxedo border border-teal-line rounded-lg text-xs text-cream focus:outline-none focus:border-signal-orange resize-none"
+                className="w-full p-2.5 bg-slate-950 border border-slate-800 rounded-lg text-xs text-slate-200 focus:outline-none focus:border-indigo-500 resize-none"
               />
             </div>
 
             {/* Code Request Prompt */}
             <div>
               <div className="flex items-center justify-between mb-1">
-                <label className="text-xs font-semibold text-custard">
+                <label className="text-xs font-semibold text-slate-300">
                   2. Prompt Requesting Code (Up to {numDigits} Digits)
                 </label>
                 {hasGemini && (
@@ -938,7 +938,7 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
                     type="button"
                     onClick={handleAiPolish}
                     disabled={isEnhancing}
-                    className="inline-flex items-center gap-1 text-[11px] text-signal-orange-soft hover:text-signal-orange disabled:opacity-50 cursor-pointer"
+                    className="inline-flex items-center gap-1 text-[11px] text-indigo-400 hover:text-indigo-300 disabled:opacity-50 cursor-pointer"
                   >
                     {isEnhancing ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />}
                     <span>AI Polish</span>
@@ -949,18 +949,18 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
                 rows={2}
                 value={script}
                 onChange={(e) => setScript(e.target.value)}
-                className="w-full p-2.5 bg-tuxedo border border-teal-line rounded-lg text-xs text-cream focus:outline-none focus:border-signal-orange resize-none"
+                className="w-full p-2.5 bg-slate-950 border border-slate-800 rounded-lg text-xs text-slate-200 focus:outline-none focus:border-indigo-500 resize-none"
               />
             </div>
 
             {/* Hold Message */}
             <div>
               <div className="flex items-center justify-between mb-1">
-                <label className="text-xs font-semibold text-lemon flex items-center gap-1.5">
-                  <PauseCircle className="w-3.5 h-3.5 text-lemon" />
+                <label className="text-xs font-semibold text-amber-400 flex items-center gap-1.5">
+                  <PauseCircle className="w-3.5 h-3.5 text-amber-400" />
                   <span>3. Post-Code Hold Message ("Kindly Hold / Please Wait")</span>
                 </label>
-                <span className="text-[10px] text-lemon/80 font-mono">
+                <span className="text-[10px] text-amber-400/80 font-mono">
                   Spoken ONLY after keypad code input
                 </span>
               </div>
@@ -968,51 +968,51 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
                 rows={2}
                 value={holdMessage}
                 onChange={(e) => setHoldMessage(e.target.value)}
-                className="w-full p-2.5 bg-tuxedo border border-lemon/35 rounded-lg text-xs text-cream focus:outline-none focus:border-lemon resize-none"
+                className="w-full p-2.5 bg-slate-950 border border-amber-500/35 rounded-lg text-xs text-slate-200 focus:outline-none focus:border-amber-400 resize-none"
               />
             </div>
 
             {/* Invalid Code Message (Retry Loop) */}
             <div>
               <div className="flex items-center justify-between mb-1">
-                <label className="text-xs font-semibold text-bordeaux-light flex items-center gap-1.5">
-                  <AlertTriangle className="w-3.5 h-3.5 text-bordeaux-light" />
+                <label className="text-xs font-semibold text-rose-400 flex items-center gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />
                   <span>4. Invalid Code / Incorrect Password Message</span>
                 </label>
-                <span className="text-[10px] text-bordeaux-light/80 font-mono">Spoken on reject or cue</span>
+                <span className="text-[10px] text-rose-400/80 font-mono">Spoken on reject or cue</span>
               </div>
               <textarea
                 rows={2}
                 value={invalidMessage}
                 onChange={(e) => setInvalidMessage(e.target.value)}
-                className="w-full p-2.5 bg-tuxedo border border-bordeaux/60 rounded-lg text-xs text-cream focus:outline-none focus:border-bordeaux-light resize-none"
+                className="w-full p-2.5 bg-slate-950 border border-rose-500/40 rounded-lg text-xs text-slate-200 focus:outline-none focus:border-rose-400 resize-none"
               />
             </div>
 
             {/* Confirmation Message */}
             <div>
-              <label className="text-xs font-semibold text-aurora flex items-center gap-1.5 mb-1">
-                <CheckCircle className="w-3.5 h-3.5 text-aurora" />
+              <label className="text-xs font-semibold text-emerald-400 flex items-center gap-1.5 mb-1">
+                <CheckCircle className="w-3.5 h-3.5 text-emerald-400" />
                 <span>5. Confirmation Message (Spoken Once Approved)</span>
               </label>
               <textarea
                 rows={2}
                 value={successMessage}
                 onChange={(e) => setSuccessMessage(e.target.value)}
-                className="w-full p-2.5 bg-tuxedo border border-aurora/35 rounded-lg text-xs text-cream focus:outline-none focus:border-aurora resize-none"
+                className="w-full p-2.5 bg-slate-950 border border-emerald-500/35 rounded-lg text-xs text-slate-200 focus:outline-none focus:border-emerald-400 resize-none"
               />
             </div>
 
             {/* Max Retry Limit */}
-            <div className="flex items-center justify-between pt-1 text-xs text-cream">
+            <div className="flex items-center justify-between pt-1 text-xs text-slate-200">
               <span className="font-semibold flex items-center gap-1">
-                <RotateCcw className="w-3.5 h-3.5 text-petrol-mist" />
+                <RotateCcw className="w-3.5 h-3.5 text-indigo-400" />
                 <span>Max Allowed Incorrect Attempts:</span>
               </span>
               <select
                 value={maxAttempts}
                 onChange={(e) => setMaxAttempts(Number(e.target.value))}
-                className="py-1 px-2.5 bg-tuxedo border border-teal-line rounded-lg text-xs text-custard font-mono focus:outline-none focus:border-signal-orange"
+                className="py-1 px-2.5 bg-slate-950 border border-slate-800 rounded-lg text-xs text-slate-200 font-mono focus:outline-none focus:border-indigo-500"
               >
                 <option value={2}>2 attempts</option>
                 <option value={3}>3 attempts</option>
@@ -1027,10 +1027,10 @@ export const ControlCenter: React.FC<ControlCenterProps> = ({
           <button
             type="submit"
             disabled={!phoneValidation.isValid || !isExpectedCodeValid || isLoading || activeCall}
-            className={`w-full py-3 px-4 rounded-lg font-extrabold text-xs tracking-wider uppercase flex items-center justify-center gap-2 transition-all select-none ${
+            className={`w-full py-3 px-4 rounded-lg font-bold text-xs tracking-wider uppercase flex items-center justify-center gap-2 transition-all select-none ${
               !phoneValidation.isValid || !isExpectedCodeValid || activeCall
-                ? 'bg-deep-teal text-subtle-teal cursor-not-allowed border border-teal-line'
-                : 'bg-signal-orange hover:bg-signal-orange-hover text-tuxedo cursor-pointer active:scale-[0.99]'
+                ? 'bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700'
+                : 'bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer active:scale-[0.99]'
             }`}
           >
             {isLoading ? (
