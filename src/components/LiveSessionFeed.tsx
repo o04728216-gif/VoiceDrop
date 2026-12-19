@@ -52,8 +52,8 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
   const [showTwimlModal, setShowTwimlModal] = useState(false);
   const [customCueText, setCustomCueText] = useState('');
   const [isSendingCue, setIsSendingCue] = useState(false);
-  const eventsEndRef = useRef<HTMLDivElement>(null);
-  const speechEndRef = useRef<HTMLDivElement>(null);
+  const eventsContainerRef = useRef<HTMLDivElement>(null);
+  const speechContainerRef = useRef<HTMLDivElement>(null);
 
   // Pre-register already-completed sessions on mount/load so historical records don't fire confetti
   useEffect(() => {
@@ -83,13 +83,18 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
     }
   }, [session?.id, session?.codeStatus]);
 
+  // Scroll ONLY the inner feed container (never scrollIntoView, which yanks the whole browser page down!)
   useEffect(() => {
-    eventsEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [session?.events]);
+    const el = eventsContainerRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [session?.events?.length]);
 
   useEffect(() => {
-    speechEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [session?.speechTranscripts, session?.capturedSpeech]);
+    const el = speechContainerRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [session?.speechTranscripts?.length, session?.capturedSpeech]);
 
   const copyTranscript = () => {
     if (!session) return;
@@ -360,10 +365,10 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
                 </div>
                 <div>
                   <h4 className="text-xs font-bold text-orange-300 uppercase tracking-wide">
-                    Voicemail Machine Detected — Bot Greetings &amp; Prompts Muted
+                    Voicemail / Automated Bot Detected — Greetings &amp; Prompts Muted
                   </h4>
                   <p className="text-xs text-slate-200 mt-0.5 leading-snug">
-                    Automated voicemail{session.amdRawResult ? ` (${session.amdRawResult})` : ''} answered. Spoken messages will NEVER play to the machine, while voice/DTMF listening &amp; recording remain active from 0:00. If a live human picks up the phone, immediate pickup greeting starts automatically.
+                    Automated voicemail or call-screener bot{session.amdRawResult ? ` (${session.amdRawResult})` : ''} answered. Spoken messages are muted while voice/DTMF listening &amp; recording remain active from 0:00. If a live human picks up the phone, immediate pickup greeting starts automatically.
                   </p>
                 </div>
               </div>
@@ -748,7 +753,7 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
 
               {/* Spoken Voice Transcripts */}
               {speechTranscripts.length > 0 ? (
-                <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
+                <div ref={speechContainerRef} className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
                   {speechTranscripts.map((item) => (
                     <div
                       key={item.id}
@@ -784,7 +789,6 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
                         <span className="italic">Recipient is speaking...</span>
                       </div>
                     )}
-                  <div ref={speechEndRef} />
                 </div>
               ) : session.capturedSpeech ? (
                 <div className="p-2 rounded-lg bg-cyan-950/25 border border-cyan-500/25 text-xs text-slate-200">
@@ -850,7 +854,7 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
               </div>
             </div>
 
-            <div className="flex-1 space-y-1.5 overflow-y-auto pr-1 max-h-[220px]">
+            <div ref={eventsContainerRef} className="flex-1 space-y-1.5 overflow-y-auto pr-1 max-h-[220px]">
               {session.events.length === 0 ? (
                 <p className="text-xs text-slate-500 italic py-2 text-center">Connecting...</p>
               ) : (
@@ -878,8 +882,12 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
                         <span className="font-semibold text-white mr-2">[{evt.type.toUpperCase()}]</span>
                         <span>{evt.title}</span>
                       </div>
-                      {evt.type === 'error' && evt.description && (
-                        <p className="text-[11px] text-rose-200/85 mt-1 leading-snug break-words">
+                      {(evt.type === 'error' || Boolean(evt.data?.endpoint)) && evt.description && (
+                        <p
+                          className={`text-[11px] mt-1 leading-snug break-words ${
+                            evt.type === 'error' ? 'text-rose-200/85' : 'text-slate-400 font-mono'
+                          }`}
+                        >
                           {evt.description}
                         </p>
                       )}
@@ -890,7 +898,6 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
                   </div>
                 ))
               )}
-              <div ref={eventsEndRef} />
             </div>
           </div>
         </div>

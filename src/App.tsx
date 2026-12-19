@@ -462,6 +462,44 @@ export default function App() {
         throw new Error(data.error || 'Failed to place call');
       }
 
+      // Persist auto-detected Fonoster server endpoint & synced appRef so future calls connect immediately
+      if (
+        data.carrier === 'fonoster' &&
+        (data.resolvedEndpoint || data.appRef) &&
+        carriersConfig.fonoster
+      ) {
+        const shouldSaveEndpoint =
+          typeof data.resolvedEndpoint === 'string' &&
+          data.resolvedEndpoint.trim() &&
+          (Boolean(carriersConfig.fonoster.endpoint) || data.endpointSource !== 'cloud');
+        const nextEndpoint = shouldSaveEndpoint
+          ? data.resolvedEndpoint.trim()
+          : carriersConfig.fonoster.endpoint;
+        const nextAppRef =
+          typeof data.appRef === 'string' && data.appRef.trim()
+            ? data.appRef.trim()
+            : carriersConfig.fonoster.appRef;
+
+        if (
+          nextEndpoint !== carriersConfig.fonoster.endpoint ||
+          nextAppRef !== carriersConfig.fonoster.appRef
+        ) {
+          setCarriersConfig((prev) => {
+            if (!prev.fonoster) return prev;
+            const updated: CarriersConfig = {
+              ...prev,
+              fonoster: {
+                ...prev.fonoster,
+                ...(nextEndpoint ? { endpoint: nextEndpoint } : {}),
+                ...(nextAppRef ? { appRef: nextAppRef } : {}),
+              },
+            };
+            localStorage.setItem(STORAGE_KEY_CARRIERS, JSON.stringify(updated));
+            return updated;
+          });
+        }
+      }
+
       setActiveSession(data.session);
       setOperatorTab('live');
 

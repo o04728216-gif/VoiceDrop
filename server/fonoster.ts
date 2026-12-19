@@ -1,6 +1,11 @@
 import type { Server as HttpServer } from 'http';
+import crypto from 'crypto';
+import dns from 'dns/promises';
+import fs from 'fs';
 import { createRequire } from 'module';
 import net from 'net';
+import os from 'os';
+import path from 'path';
 import { WebSocketServer, WebSocket } from 'ws';
 import * as FonosterSDK from '@fonoster/sdk';
 import {
@@ -14,6 +19,18 @@ import { LiveCallRecorder } from './callRecorder.ts';
 
 const requireFromHere = createRequire(import.meta.url);
 let cachedGrpcModule: any = null;
+let cachedCallsClientCtor: any = null;
+
+// Fonoster createCallRequestSchema allows up to 120 seconds (default is 30s/60s).
+// Using 120s lets the recipient's phone ring all the way to its carrier's natural end / voicemail
+// without Fonoster prematurely cutting off ringing halfway.
+const FONOSTER_RING_TIMEOUT_SECONDS = 120;
+const FONOSTER_GRPC_KEEPALIVE_OPTIONS = {
+  'grpc.keepalive_time_ms': 15000,
+  'grpc.keepalive_timeout_ms': 10000,
+  'grpc.keepalive_permit_without_calls': 1,
+  'grpc.http2.max_pings_without_data': 0,
+};
 
 function loadGrpcFromSdk(): any {
   if (cachedGrpcModule) return cachedGrpcModule;
@@ -32,6 +49,20 @@ function loadGrpcFromSdk(): any {
   }
 }
 
+function loadCallsClientCtor(): any {
+  if (cachedCallsClientCtor !== null) return cachedCallsClientCtor || null;
+  try {
+    const sdkEntry = requireFromHere.resolve('@fonoster/sdk');
+    const callsGrpcPath = path.join(path.dirname(sdkEntry), 'generated/node/calls_grpc_pb.js');
+    const callsGrpcMod = requireFromHere(callsGrpcPath);
+    cachedCallsClientCtor = typeof callsGrpcMod?.CallsClient === 'function' ? callsGrpcMod.CallsClient : false;
+    return cachedCallsClientCtor || null;
+  } catch {
+    cachedCallsClientCtor = false;
+    return null;
+  }
+}
+
 export interface FonosterCredentials {
   projectId: string; // Workspace Access Key ID (e.g. WO...)
   accessKeyId: string; // API Key Access Key ID (e.g. AP...)
@@ -39,6 +70,7 @@ export interface FonosterCredentials {
   phoneNumber?: string;
   appRef?: string;
   endpoint?: string;
+  preferredEndpoint?: string; // Soft fast-path hint in auto-detect mode (falls back to discovery if unreachable)
   allowInsecure?: boolean;
 }
 
@@ -70,6 +102,69 @@ export interface FonosterSessionState {
 }
 
 type FonosterTransportMode = 'tls' | 'tls-no-verify' | 'insecure';
+export type FonosterEndpointSource = 'manual' | 'auto-detected' | 'env' | 'cloud';
+
+const FONOSTER_DISCOVERY_PORTS = [8443, 8449, 50051, 443] as const;
+const VERIFIED_ENDPOINT_CACHE_TTL_MS = 10 * 60 * 1000;
+
+interface CachedEndpointEntry {
+  endpoint: string;
+  mode: FonosterTransportMode;
+  source: FonosterEndpointSource;
+  cachedAt: number;
+}
+
+const verifiedEndpointCache = new Map<string, CachedEndpointEntry>();
+
+function isBlockedMetadataHost(host: string): boolean {
+  const clean = host.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!clean) return true;
+  if (
+    clean === '169.254.169.254' ||
+    clean === '169.254.170.2' ||
+    clean === 'metadata.google.internal' ||
+    clean === 'metadata.goog' ||
+    clean === 'metadata' ||
+    clean === 'fd00:ec2::254'
+  ) {
+    return true;
+  }
+  // Block link-local IPv4 range (169.254.0.0/16) used by cloud instance metadata services
+  if (/^169\.254\.\d{1,3}\.\d{1,3}$/.test(clean)) {
+    return true;
+  }
+  return false;
+}
+
+export function validateFonosterEndpoint(rawEndpoint: string): { valid: boolean; error?: string; cleaned?: string } {
+  const parsed = parseDynamicEndpoint(rawEndpoint);
+  if (!parsed.endpoint) {
+    return { valid: false, error: 'Fonoster server address is empty.' };
+  }
+  if (/[\s\r\n\0]/.test(parsed.endpoint) || parsed.endpoint.length > 255) {
+    return { valid: false, error: 'Invalid Fonoster server address format.' };
+  }
+  const { host, port } = extractHostAndPort(parsed.endpoint, parsed.scheme);
+  if (!host || !/^[a-zA-Z0-9._:\-[\]]+$/.test(host) || !Number.isFinite(port) || port < 1 || port > 65535) {
+    return { valid: false, error: `Invalid Fonoster server host or port: "${parsed.endpoint}".` };
+  }
+  if (isBlockedMetadataHost(host)) {
+    return { valid: false, error: 'That server address is not permitted.' };
+  }
+  return { valid: true, cleaned: parsed.endpoint };
+}
+
+function buildCredentialCacheKey(
+  workspaceKey: string,
+  apiKeyId: string,
+  apiKeySecret: string,
+  explicitEndpoint: string
+): string {
+  return crypto
+    .createHash('sha256')
+    .update(`${workspaceKey}|${apiKeyId}|${apiKeySecret}|${explicitEndpoint.toLowerCase()}`)
+    .digest('hex');
+}
 
 const activeFonosterCalls = new Map<string, FonosterSessionState>();
 
@@ -175,6 +270,26 @@ function formatFonosterError(err: any): {
   };
 }
 
+function attachKeepaliveCallsClient(client: FonosterSDK.Client): void {
+  const CallsClientCtor = loadCallsClientCtor();
+  if (!CallsClientCtor) return;
+  const origGetCallsClient =
+    typeof (client as any).getCallsClient === 'function'
+      ? (client as any).getCallsClient.bind(client)
+      : null;
+
+  (client as any).getCallsClient = () => {
+    try {
+      return new CallsClientCtor((client as any).endpoint, (client as any).channelCredentials, {
+        interceptors: (client as any).interceptors,
+        ...FONOSTER_GRPC_KEEPALIVE_OPTIONS,
+      });
+    } catch {
+      return origGetCallsClient ? origGetCallsClient() : null;
+    }
+  };
+}
+
 function buildClientWithTransport(
   workspaceKey: string,
   endpoint: string | undefined,
@@ -187,6 +302,7 @@ function buildClientWithTransport(
       allowInsecure: true,
     });
     (client as any).__fonosterTransportMode = mode;
+    attachKeepaliveCallsClient(client);
     return client;
   }
 
@@ -204,6 +320,10 @@ function buildClientWithTransport(
         rejectUnauthorized: false,
         checkServerIdentity: () => undefined,
       });
+      // Close the initial default identityClient channel before swapping to relaxed TLS credentials
+      try {
+        (client as any).identityClient?.close?.();
+      } catch {}
       (client as any).channelCredentials = relaxedCreds;
       if (typeof (client as any).getIdentityClient === 'function') {
         (client as any).identityClient = (client as any).getIdentityClient();
@@ -211,6 +331,7 @@ function buildClientWithTransport(
     }
   }
 
+  attachKeepaliveCallsClient(client);
   return client;
 }
 
@@ -352,7 +473,7 @@ function isConnectionError(err: any): boolean {
   );
 }
 
-function isTcpPortOpen(host: string, port: number, timeoutMs = 900): Promise<boolean> {
+function isTcpPortOpen(host: string, port: number, timeoutMs = 850): Promise<boolean> {
   return new Promise((resolve) => {
     let done = false;
     const finish = (ok: boolean) => {
@@ -371,53 +492,196 @@ function isTcpPortOpen(host: string, port: number, timeoutMs = 900): Promise<boo
   });
 }
 
-function extractDynamicCoHosts(appBaseUrl?: string): string[] {
-  const hosts: string[] = [];
-  if (!appBaseUrl) return hosts;
-  try {
-    const parsed = new URL(appBaseUrl);
-    const hostname = parsed.hostname.toLowerCase();
-    // Skip remote managed cloud preview hosts like *.run.app
-    if (hostname.endsWith('.run.app')) return hosts;
+function isPublicIpv4(ip: string): boolean {
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) return false;
+  const parts = ip.split('.').map(Number);
+  if (parts.some((n) => n < 0 || n > 255)) return false;
+  const [a, b] = parts;
+  if (a === 10 || a === 127 || a === 0) return false;
+  if (a === 169 && b === 254) return false;
+  if (a === 172 && b >= 16 && b <= 31) return false;
+  if (a === 192 && b === 168) return false;
+  if (a === 100 && b >= 64 && b <= 127) return false;
+  return true;
+}
 
-    // Extract IPv4 from wildcard DNS domains (e.g. app.1.2.3.4.sslip.io or app.1-2-3-4.nip.io)
-    const dotIpMatch = hostname.match(/(?:^|\.)(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})(?:\.(?:sslip|nip|xip)\.io)?$/);
-    if (dotIpMatch) {
-      hosts.push(dotIpMatch[1]);
-    } else {
-      const dashIpMatch = hostname.match(/(?:^|\.)(\d{1,3}-\d{1,3}-\d{1,3}-\d{1,3})\.(?:sslip|nip|xip)\.io$/);
-      if (dashIpMatch) {
-        hosts.push(dashIpMatch[1].replace(/-/g, '.'));
+function getLinuxDefaultGatewayIpv4(): string | null {
+  try {
+    if (process.platform !== 'linux') return null;
+    const content = fs.readFileSync('/proc/net/route', 'utf8');
+    const lines = content.trim().split('\n').slice(1);
+    for (const line of lines) {
+      const cols = line.trim().split(/\s+/);
+      if (cols.length >= 3 && cols[1] === '00000000' && /^[0-9a-fA-F]{8}$/.test(cols[2])) {
+        const hex = cols[2];
+        const b1 = parseInt(hex.slice(6, 8), 16);
+        const b2 = parseInt(hex.slice(4, 6), 16);
+        const b3 = parseInt(hex.slice(2, 4), 16);
+        const b4 = parseInt(hex.slice(0, 2), 16);
+        const ip = `${b1}.${b2}.${b3}.${b4}`;
+        if (ip !== '0.0.0.0' && !isBlockedMetadataHost(ip)) {
+          return ip;
+        }
       }
     }
-
-    if (hostname !== 'localhost' && hostname !== '127.0.0.1' && !hosts.includes(hostname)) {
-      hosts.push(hostname);
-    }
-
-    // Standard Docker / Coolify co-host aliases on self-hosted deployments
-    hosts.push('host.docker.internal', 'apiserver');
   } catch {
-    // Ignore invalid URL
+    // Not on Linux or /proc/net/route unreadable
   }
-  return Array.from(new Set(hosts));
+  return null;
+}
+
+function getLocalInterfaceIpv4s(): { publicIps: string[]; privateIps: string[] } {
+  const publicIps: string[] = [];
+  const privateIps: string[] = [];
+  try {
+    const nets = os.networkInterfaces();
+    for (const ifaces of Object.values(nets)) {
+      if (!ifaces) continue;
+      for (const iface of ifaces) {
+        if (iface.family !== 'IPv4' || iface.internal) continue;
+        const addr = iface.address;
+        if (!addr || isBlockedMetadataHost(addr)) continue;
+        if (isPublicIpv4(addr)) {
+          if (!publicIps.includes(addr)) publicIps.push(addr);
+        } else {
+          if (!privateIps.includes(addr)) privateIps.push(addr);
+        }
+      }
+    }
+  } catch {
+    // Ignore interface lookup failures
+  }
+  return { publicIps, privateIps };
+}
+
+async function extractDynamicCoHosts(appBaseUrl?: string): Promise<string[]> {
+  const hosts: string[] = [];
+  const addHost = (h?: string | null) => {
+    const clean = (h || '').trim().toLowerCase();
+    if (!clean || isBlockedMetadataHost(clean)) return;
+    if (!hosts.includes(clean)) hosts.push(clean);
+  };
+
+  let isManagedCloudPreview = false;
+  if (appBaseUrl) {
+    try {
+      const parsed = new URL(appBaseUrl);
+      const hostname = parsed.hostname.toLowerCase();
+      // Managed cloud previews (e.g. *.run.app) do not co-host a self-hosted Fonoster server
+      if (hostname.endsWith('.run.app')) {
+        isManagedCloudPreview = true;
+      } else {
+        // 1. Extract IPv4 from raw IP or wildcard DNS domains (e.g. app.1.2.3.4.sslip.io or app.1-2-3-4.nip.io)
+        const dotIpMatch = hostname.match(/(?:^|\.)(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})(?:\.(?:sslip|nip|xip)\.io)?$/);
+        if (dotIpMatch) {
+          addHost(dotIpMatch[1]);
+        } else {
+          const dashIpMatch = hostname.match(/(?:^|\.)(\d{1,3}-\d{1,3}-\d{1,3}-\d{1,3})\.(?:sslip|nip|xip)\.io$/);
+          if (dashIpMatch) {
+            addHost(dashIpMatch[1].replace(/-/g, '.'));
+          }
+        }
+
+        // 2. Live DNS A-record resolution of the VoiceDrop deployment domain -> resolves live VPS public IPv4!
+        if (
+          hostname !== 'localhost' &&
+          hostname !== '127.0.0.1' &&
+          !/^\d{1,3}(\.\d{1,3}){3}$/.test(hostname)
+        ) {
+          try {
+            const dnsRes = await Promise.race([
+              dns.lookup(hostname, { all: true, family: 4 }),
+              new Promise<never>((_, reject) => setTimeout(() => reject(new Error('dns timeout')), 1200)),
+            ]);
+            for (const rec of dnsRes) {
+              if (rec?.address && isPublicIpv4(rec.address)) {
+                addHost(rec.address);
+              }
+            }
+          } catch {
+            // Ignore DNS failure
+          }
+
+          addHost(hostname);
+
+          // Also check common sibling subdomain (e.g., fonoster.<root-domain>) when VoiceDrop runs on a custom domain
+          const labels = hostname.split('.');
+          if (labels.length >= 2 && !hostname.endsWith('.sslip.io') && !hostname.endsWith('.nip.io')) {
+            const rootDomain = labels.slice(-2).join('.');
+            if (labels[0] !== 'fonoster') {
+              addHost(`fonoster.${rootDomain}`);
+            }
+          }
+        }
+      }
+    } catch {
+      // Ignore invalid URL
+    }
+  }
+
+  if (isManagedCloudPreview) {
+    return [];
+  }
+
+  // 3. Public IPv4 assigned directly to host network interfaces
+  const { publicIps } = getLocalInterfaceIpv4s();
+  for (const ip of publicIps) addHost(ip);
+
+  // 4. Docker/Coolify host gateway IP (reaches host-bound Fonoster ports like :8443/:8449 from inside a container)
+  const gatewayIp = getLinuxDefaultGatewayIpv4();
+  if (gatewayIp) addHost(gatewayIp);
+
+  // 5. Standard Docker / Coolify co-host service aliases & loopback
+  addHost('host.docker.internal');
+  addHost('apiserver');
+  addHost('fonoster');
+  addHost('fonoster-apiserver');
+  addHost('127.0.0.1');
+
+  return hosts;
 }
 
 async function discoverOpenCoHostedEndpoints(appBaseUrl?: string): Promise<string[]> {
-  const hosts = extractDynamicCoHosts(appBaseUrl);
+  const hosts = await extractDynamicCoHosts(appBaseUrl);
   if (hosts.length === 0) return [];
-  const candidates: Array<{ host: string; port: number }> = [];
-  for (const host of hosts) {
-    candidates.push({ host, port: 8449 });
-    candidates.push({ host, port: 50051 });
-  }
+
+  // Probe ports in priority order: 8443 & 8449 (standard self-hosted TLS gRPC), 50051 (internal gRPC), 443 (reverse proxy)
+  const candidates: Array<{ host: string; port: number; priority: number }> = [];
+  hosts.forEach((host, hostIdx) => {
+    FONOSTER_DISCOVERY_PORTS.forEach((port, portIdx) => {
+      // Prefer dedicated Fonoster ports (8443, 8449, 50051) before shared port 443,
+      // and prefer public IP / domain names before container gateway / loopback
+      const priority = portIdx * 100 + hostIdx;
+      candidates.push({ host, port, priority });
+    });
+  });
+
   const results = await Promise.all(
     candidates.map(async (c) => ({
       endpoint: `${c.host}:${c.port}`,
-      open: await isTcpPortOpen(c.host, c.port, 900),
+      priority: c.priority,
+      open: await isTcpPortOpen(c.host, c.port, 850),
     }))
   );
-  return results.filter((r) => r.open).map((r) => r.endpoint);
+
+  return results
+    .filter((r) => r.open)
+    .sort((a, b) => a.priority - b.priority)
+    .map((r) => r.endpoint);
+}
+
+export async function discoverFonosterEndpoints(appBaseUrl?: string): Promise<{
+  detectedEndpoints: string[];
+  probedHosts: string[];
+  ports: number[];
+}> {
+  const probedHosts = await extractDynamicCoHosts(appBaseUrl);
+  const detectedEndpoints = await discoverOpenCoHostedEndpoints(appBaseUrl);
+  return {
+    detectedEndpoints,
+    probedHosts,
+    ports: [...FONOSTER_DISCOVERY_PORTS],
+  };
 }
 
 function hasExplicitPort(endpoint: string): boolean {
@@ -451,19 +715,44 @@ export async function createAuthenticatedFonosterClient(
     apiKeyId = tmp;
   }
 
-  const rawEndpoint =
-    creds.endpoint ||
+  // Keep user-configured endpoint strictly separate from process.env so a stale env var NEVER hijacks calls!
+  const explicitRaw = (creds.endpoint || '').trim();
+  let explicitEndpoint: string | undefined;
+  let explicitScheme: string | undefined;
+  let explicitInferredInsecure: boolean | undefined;
+
+  if (explicitRaw) {
+    const validation = validateFonosterEndpoint(explicitRaw);
+    if (!validation.valid) {
+      throw new Error(validation.error || 'Invalid Fonoster server address.');
+    }
+    const parsedExplicit = parseDynamicEndpoint(explicitRaw);
+    explicitEndpoint = parsedExplicit.endpoint;
+    explicitScheme = parsedExplicit.scheme;
+    explicitInferredInsecure = parsedExplicit.inferredInsecure;
+  }
+
+  const envRaw = (
     process.env.FONOSTER_ENDPOINT ||
     process.env.FONOSTER_URL ||
     process.env.FONOSTER_BASE_URL ||
-    '';
-  const { endpoint, scheme, inferredInsecure } = parseDynamicEndpoint(rawEndpoint);
+    ''
+  ).trim();
+  const parsedEnv = envRaw ? parseDynamicEndpoint(envRaw) : {};
+  const envEndpoint =
+    parsedEnv.endpoint && validateFonosterEndpoint(parsedEnv.endpoint).valid
+      ? parsedEnv.endpoint
+      : undefined;
+
   const isSelfHostedWorkspaceId = /^WO0{32}$/i.test(workspaceKey);
+  const cacheKey = buildCredentialCacheKey(workspaceKey, apiKeyId, apiKeySecret, explicitEndpoint || '');
 
   // Helper to try authenticating against a single target endpoint across ordered transport modes
   const tryEndpoint = async (
     targetEp: string | undefined,
-    modesToTry: FonosterTransportMode[]
+    modesToTry: FonosterTransportMode[],
+    source: FonosterEndpointSource,
+    timeoutMs = 7000
   ): Promise<{ client?: FonosterSDK.Client; err?: any; actualEp?: string; triedModes: string[] }> => {
     const triedModes: string[] = [];
     let lastAttemptErr: any = null;
@@ -474,14 +763,26 @@ export async function createAuthenticatedFonosterClient(
       actualEp = ((client as any).endpoint as string | undefined) || targetEp;
       triedModes.push(mode);
       try {
-        await loginWithTimeout(client, apiKeyId, apiKeySecret);
+        await loginWithTimeout(client, apiKeyId, apiKeySecret, timeoutMs);
         (client as any).__fonosterTransportMode = mode;
         (client as any).__fonosterResolvedEndpoint = actualEp;
+        (client as any).__fonosterEndpointSource = source;
+        if (actualEp) {
+          verifiedEndpointCache.set(cacheKey, {
+            endpoint: actualEp,
+            mode,
+            source,
+            cachedAt: Date.now(),
+          });
+        }
         console.log(
-          `[Fonoster Auth] Connected endpoint=${actualEp || 'default'} transport=${mode} workspace=${workspaceKey.slice(0, 8)}...`
+          `[Fonoster Auth] Connected endpoint=${actualEp || 'default'} source=${source} transport=${mode} workspace=${workspaceKey.slice(0, 8)}...`
         );
         return { client, actualEp, triedModes };
       } catch (err: any) {
+        try {
+          (client as any).identityClient?.close?.();
+        } catch {}
         lastAttemptErr = err;
         if (!isConnectionError(err)) {
           break;
@@ -491,94 +792,199 @@ export async function createAuthenticatedFonosterClient(
     return { err: lastAttemptErr, actualEp, triedModes };
   };
 
+  // Fast path: reuse recently verified endpoint for these exact credentials (and explicit setting)
+  const cached = verifiedEndpointCache.get(cacheKey);
+  if (cached && Date.now() - cached.cachedAt < VERIFIED_ENDPOINT_CACHE_TTL_MS) {
+    const fastAttempt = await tryEndpoint(cached.endpoint, [cached.mode], cached.source, 5000);
+    if (fastAttempt.client) {
+      return fastAttempt.client;
+    }
+    // Cached endpoint became unreachable or rejected keys — evict and run full resolution
+    verifiedEndpointCache.delete(cacheKey);
+  }
+
   const triedEndpoints: string[] = [];
   const allTriedModes: string[] = [];
   let lastErr: any = null;
-  let resolvedPrimaryEp = endpoint;
+  let resolvedPrimaryEp = explicitEndpoint;
 
-  // 1. If NO explicit endpoint is configured and workspace ID is the default self-hosted WO000...,
-  // probe dynamically discovered co-hosted Fonoster ports (e.g. <vps-ip>:8449 / :50051) FIRST!
-  if (!endpoint && isSelfHostedWorkspaceId && appBaseUrl) {
-    const discovered = await discoverOpenCoHostedEndpoints(appBaseUrl);
-    for (const discEp of discovered) {
-      triedEndpoints.push(discEp);
-      const attempt = await tryEndpoint(discEp, ['tls-no-verify', 'insecure', 'tls']);
+  // =========================================================================
+  // CASE A: Explicit server address entered by the user/device
+  // STRICTLY honor this host — NEVER silently redirect to a stale env IP!
+  // =========================================================================
+  if (explicitEndpoint) {
+    const modes = getOrderedTransportModes(creds.allowInsecure, explicitInferredInsecure, true);
+
+    if (hasExplicitPort(explicitEndpoint)) {
+      triedEndpoints.push(explicitEndpoint);
+      const attempt = await tryEndpoint(explicitEndpoint, modes, 'manual');
       if (attempt.client) return attempt.client;
-      if (attempt.err) lastErr = attempt.err;
+      allTriedModes.push(...attempt.triedModes);
+      lastErr = attempt.err;
+    } else {
+      // User provided host without port (e.g. "your-server-ip" or "fonoster.mydomain.com"):
+      // Probe standard Fonoster ports on THAT EXACT HOST in parallel!
+      const hostOnly = explicitEndpoint;
+      const openPortResults = await Promise.all(
+        FONOSTER_DISCOVERY_PORTS.map(async (port) => ({
+          port,
+          open: await isTcpPortOpen(hostOnly, port, 1100),
+        }))
+      );
+      const portsToTry = openPortResults.filter((p) => p.open).map((p) => p.port);
+      // If TCP probe returned nothing (e.g. slow firewall), still try 443 and 8443 directly
+      if (portsToTry.length === 0) {
+        portsToTry.push(8443, 8449, 443);
+      }
+
+      for (const port of portsToTry) {
+        const withPort = `${hostOnly}:${port}`;
+        triedEndpoints.push(withPort);
+        const attempt = await tryEndpoint(withPort, modes, 'manual');
+        if (attempt.client) return attempt.client;
+        allTriedModes.push(...attempt.triedModes);
+        lastErr = attempt.err;
+        if (isAuthDeniedError(attempt.err)) {
+          break;
+        }
+      }
+    }
+
+    if (isAuthDeniedError(lastErr)) {
+      throw new Error(
+        `Invalid credentials rejected by ${triedEndpoints.join(', ')}. Verify your Workspace Access Key ID (WO...), API Key ID (AP...), and API Key Secret match an active key on that server.`
+      );
+    }
+
+    if (isConnectionError(lastErr)) {
+      const targetEp = triedEndpoints[0] || explicitEndpoint;
+      const tcpDiag = await probeTcpEndpoint(targetEp, explicitScheme);
+      const detail = lastErr?.details || lastErr?.message || 'gRPC connection failed';
+      throw new Error(
+        `Could not establish gRPC connection to ${targetEp} (tried ${Array.from(new Set(allTriedModes)).join(', ')}). ${tcpDiag || detail}`
+      );
+    }
+
+    throw lastErr;
+  }
+
+  // =========================================================================
+  // CASE B: Auto-Detect Mode (no manual endpoint typed in Carrier Settings)
+  // 0. If caller supplied a soft preferredEndpoint hint (e.g. from this device's recent verify),
+  //    try it fast first; if unreachable or stale, fall straight into live auto-discovery!
+  // 1. Auto-discover live co-hosted Fonoster across ports 8443, 8449, 50051, 443 FIRST
+  //    (so a stale FONOSTER_ENDPOINT env var from an old server NEVER hijacks calls!)
+  // 2. Try Fonoster Cloud default (unless self-hosted WO000... workspace)
+  // 3. Fallback to FONOSTER_ENDPOINT env var only if live co-host discovery didn't match
+  // =========================================================================
+  const preferredRaw = (creds.preferredEndpoint || '').trim();
+  if (preferredRaw) {
+    const prefCheck = validateFonosterEndpoint(preferredRaw);
+    if (prefCheck.valid && prefCheck.cleaned) {
+      triedEndpoints.push(prefCheck.cleaned);
+      const prefAttempt = await tryEndpoint(
+        prefCheck.cleaned,
+        ['tls-no-verify', 'insecure', 'tls'],
+        'auto-detected',
+        4000
+      );
+      if (prefAttempt.client) return prefAttempt.client;
+      allTriedModes.push(...prefAttempt.triedModes);
+      if (prefAttempt.err) lastErr = prefAttempt.err;
     }
   }
 
-  // 2. Try configured endpoint (or SDK default cloud endpoint if none configured)
-  const modes = getOrderedTransportModes(creds.allowInsecure, inferredInsecure, Boolean(endpoint));
-  const primaryAttempt = await tryEndpoint(endpoint, modes);
-  if (primaryAttempt.client) return primaryAttempt.client;
-  if (primaryAttempt.actualEp && !triedEndpoints.includes(primaryAttempt.actualEp)) {
-    triedEndpoints.push(primaryAttempt.actualEp);
+  const discovered = await discoverOpenCoHostedEndpoints(appBaseUrl);
+  for (const discEp of discovered) {
+    if (triedEndpoints.includes(discEp)) continue;
+    triedEndpoints.push(discEp);
+    const attempt = await tryEndpoint(
+      discEp,
+      ['tls-no-verify', 'insecure', 'tls'],
+      'auto-detected',
+      3500
+    );
+    if (attempt.client) return attempt.client;
+    allTriedModes.push(...attempt.triedModes);
+    if (attempt.err) lastErr = attempt.err;
   }
-  if (!resolvedPrimaryEp && primaryAttempt.actualEp) {
-    resolvedPrimaryEp = primaryAttempt.actualEp;
-  }
-  allTriedModes.push(...primaryAttempt.triedModes);
-  lastErr = primaryAttempt.err;
 
-  // 3. If user gave a custom host WITHOUT a port (e.g. "my-vps.com" or "1.2.3.4") and port 443 failed,
-  // also automatically try standard Fonoster gRPC ports (:8449, :50051) on that same host.
-  if (endpoint && !hasExplicitPort(endpoint) && isConnectionError(lastErr)) {
-    for (const port of [8449, 50051]) {
-      const withPort = `${endpoint}:${port}`;
-      if (await isTcpPortOpen(endpoint, port, 1200)) {
-        triedEndpoints.push(withPort);
-        const portAttempt = await tryEndpoint(withPort, ['tls-no-verify', 'insecure', 'tls']);
-        if (portAttempt.client) return portAttempt.client;
-        if (portAttempt.err) lastErr = portAttempt.err;
+  // Try Fonoster Cloud default (when not strictly the default self-hosted WO000... workspace)
+  if (!isSelfHostedWorkspaceId) {
+    const cloudModes = getOrderedTransportModes(creds.allowInsecure, undefined, false);
+    const cloudAttempt = await tryEndpoint(undefined, cloudModes, 'cloud');
+    if (cloudAttempt.client) return cloudAttempt.client;
+    if (cloudAttempt.actualEp && !triedEndpoints.includes(cloudAttempt.actualEp)) {
+      triedEndpoints.push(cloudAttempt.actualEp);
+    }
+    if (!resolvedPrimaryEp && cloudAttempt.actualEp) {
+      resolvedPrimaryEp = cloudAttempt.actualEp;
+    }
+    allTriedModes.push(...cloudAttempt.triedModes);
+    lastErr = cloudAttempt.err;
+
+    if (isAuthDeniedError(lastErr) && resolvedPrimaryEp && /\.ai$/i.test(resolvedPrimaryEp)) {
+      const siblingEndpoint = resolvedPrimaryEp.replace(/\.ai$/i, '.com');
+      triedEndpoints.push(siblingEndpoint);
+      const siblingAttempt = await tryEndpoint(siblingEndpoint, [cloudModes[0] || 'tls'], 'cloud');
+      if (siblingAttempt.client) return siblingAttempt.client;
+    }
+  }
+
+  // Fallback to deployment env var (e.g. when Fonoster lives on a separate remote VPS)
+  if (envEndpoint && !triedEndpoints.includes(envEndpoint)) {
+    const envModes = getOrderedTransportModes(creds.allowInsecure, parsedEnv.inferredInsecure, true);
+    if (hasExplicitPort(envEndpoint)) {
+      triedEndpoints.push(envEndpoint);
+      const envAttempt = await tryEndpoint(envEndpoint, envModes, 'env');
+      if (envAttempt.client) return envAttempt.client;
+      allTriedModes.push(...envAttempt.triedModes);
+      if (envAttempt.err) lastErr = envAttempt.err;
+    } else {
+      for (const port of FONOSTER_DISCOVERY_PORTS) {
+        const withPort = `${envEndpoint}:${port}`;
+        if (triedEndpoints.includes(withPort)) continue;
+        if (await isTcpPortOpen(envEndpoint, port, 1000)) {
+          triedEndpoints.push(withPort);
+          const envAttempt = await tryEndpoint(withPort, envModes, 'env');
+          if (envAttempt.client) return envAttempt.client;
+          allTriedModes.push(...envAttempt.triedModes);
+          if (envAttempt.err) lastErr = envAttempt.err;
+        }
       }
     }
   }
 
-  // 4. If no explicit endpoint was configured and public cloud rejected credentials:
-  // (a) Try sibling .com cloud domain if primary ended in .ai
-  if (!endpoint && isAuthDeniedError(lastErr) && resolvedPrimaryEp && /\.ai$/i.test(resolvedPrimaryEp)) {
-    const siblingEndpoint = resolvedPrimaryEp.replace(/\.ai$/i, '.com');
-    triedEndpoints.push(siblingEndpoint);
-    const siblingAttempt = await tryEndpoint(siblingEndpoint, [modes[0] || 'tls']);
-    if (siblingAttempt.client) return siblingAttempt.client;
-  }
-
-  // (b) If not already probed above, also check co-hosted Fonoster ports on self-hosted deployments
-  if (!endpoint && !isSelfHostedWorkspaceId && isAuthDeniedError(lastErr) && appBaseUrl) {
-    const discovered = await discoverOpenCoHostedEndpoints(appBaseUrl);
-    for (const discEp of discovered) {
-      if (triedEndpoints.includes(discEp)) continue;
-      triedEndpoints.push(discEp);
-      const attempt = await tryEndpoint(discEp, ['tls-no-verify', 'insecure', 'tls']);
-      if (attempt.client) return attempt.client;
-    }
+  // Final attempt against Fonoster Cloud even for WO000... if nothing else connected
+  if (isSelfHostedWorkspaceId && !triedEndpoints.some((e) => e.includes('fonoster.'))) {
+    const cloudModes = getOrderedTransportModes(creds.allowInsecure, undefined, false);
+    const cloudAttempt = await tryEndpoint(undefined, cloudModes, 'cloud');
+    if (cloudAttempt.client) return cloudAttempt.client;
+    if (cloudAttempt.actualEp) triedEndpoints.push(cloudAttempt.actualEp);
+    if (cloudAttempt.err && !lastErr) lastErr = cloudAttempt.err;
   }
 
   if (isAuthDeniedError(lastErr)) {
-    const targetSummary = triedEndpoints.length ? triedEndpoints.join(' and ') : 'configured endpoint';
-    if (!endpoint) {
-      const err: any = new Error(
-        `Invalid credentials on ${targetSummary}. Your keys appear to belong to a self-hosted Fonoster server — click "Self-hosted server?" below to enter your Fonoster server address (e.g. your-server-ip:8449), or set FONOSTER_ENDPOINT on your deployment.`
-      );
-      err.needsSelfHostedEndpoint = true;
-      throw err;
-    }
-    throw new Error(
-      `Invalid credentials rejected by ${targetSummary}. Verify your Workspace Access Key ID (WO...), API Key ID (AP...), and API Key Secret match an active key on that server.`
+    const targetSummary = triedEndpoints.length ? triedEndpoints.join(', ') : 'auto-detected servers';
+    const err: any = new Error(
+      `Invalid credentials on ${targetSummary}. Enter your self-hosted Fonoster server address (e.g. your-server-ip:8443) or click Auto-Detect Server in Carrier Settings.`
     );
+    err.needsSelfHostedEndpoint = true;
+    throw err;
   }
 
   if (isConnectionError(lastErr)) {
-    const targetEp = resolvedPrimaryEp || 'configured endpoint';
-    const tcpDiag = resolvedPrimaryEp ? await probeTcpEndpoint(resolvedPrimaryEp, scheme) : '';
+    const targetEp = triedEndpoints[0] || resolvedPrimaryEp || 'auto-detected endpoint';
+    const tcpDiag = targetEp && targetEp !== 'auto-detected endpoint' ? await probeTcpEndpoint(targetEp) : '';
     const detail = lastErr?.details || lastErr?.message || 'gRPC connection failed';
-    throw new Error(
+    const err: any = new Error(
       `Could not establish gRPC connection to ${targetEp} (tried ${Array.from(new Set(allTriedModes)).join(', ')}). ${tcpDiag || detail}`
     );
+    err.needsSelfHostedEndpoint = true;
+    throw err;
   }
 
-  throw lastErr;
+  throw lastErr || new Error('Could not locate a reachable Fonoster server. Enter your server address (e.g. your-server-ip:8443) in Carrier Settings.');
 }
 
 export async function ensureFonosterVoiceApp(
@@ -678,11 +1084,17 @@ export async function ensureFonosterVoiceApp(
     );
   }
 
-  const managedName = 'VoiceDrop Stream';
+  const managedName = existingApps.some(
+    (a) => a.name === 'VoiceDrop Stream' && a.type !== FonosterSDK.ApplicationType.STREAM
+  )
+    ? 'VoiceDrop Voice Stream'
+    : 'VoiceDrop Stream';
   const existingManaged = existingApps.find(
     (a) =>
       a.type === FonosterSDK.ApplicationType.STREAM &&
-      (a.name === managedName || (a.url && a.url.endsWith('/api/fonoster/stream')))
+      (a.name === 'VoiceDrop Stream' ||
+        a.name === 'VoiceDrop Voice Stream' ||
+        (a.url && a.url.endsWith('/api/fonoster/stream')))
   );
 
   if (existingManaged) {
@@ -691,13 +1103,12 @@ export async function ensureFonosterVoiceApp(
   }
 
   if (!canSyncUrl) {
-    const fallbackApp =
-      existingApps.find((a) => a.type === FonosterSDK.ApplicationType.STREAM) || existingApps[0];
+    const fallbackApp = existingApps.find((a) => a.type === FonosterSDK.ApplicationType.STREAM);
     if (fallbackApp?.ref) {
       return { appRef: fallbackApp.ref, streamUrl, created: false, updated: false };
     }
     throw new Error(
-      'Cannot auto-create a Fonoster Stream Application with a localhost URL. Open the app via its public HTTPS URL or create an application in Fonoster.'
+      'Cannot auto-create a Fonoster Stream Application with a localhost URL. Open the app via its public HTTPS URL or create a Stream application in Fonoster.'
     );
   }
 
@@ -740,12 +1151,10 @@ export async function ensureFonosterVoiceApp(
       );
     }
 
-    const fallbackStream =
-      existingApps.find((a) => a.type === FonosterSDK.ApplicationType.STREAM && a.ref) ||
-      existingApps.find((a) => Boolean(a.ref));
+    const fallbackStream = existingApps.find((a) => a.type === FonosterSDK.ApplicationType.STREAM && a.ref);
     if (fallbackStream?.ref) {
       console.warn(
-        `[Fonoster Apps] Falling back to existing workspace app ref=${fallbackStream.ref} name=${fallbackStream.name} type=${fallbackStream.type}`
+        `[Fonoster Apps] Falling back to existing workspace STREAM app ref=${fallbackStream.ref} name=${fallbackStream.name}`
       );
       return { appRef: fallbackStream.ref, streamUrl, created: false, updated: false };
     }
@@ -759,7 +1168,13 @@ export async function verifyFonosterConnection(
   syncApp = true
 ) {
   const client = await createAuthenticatedFonosterClient(creds, appBaseUrl);
-  const resolvedEndpoint = (client as any).endpoint as string | undefined;
+  const resolvedEndpoint =
+    ((client as any).__fonosterResolvedEndpoint as string | undefined) ||
+    ((client as any).endpoint as string | undefined);
+  const endpointSource =
+    ((client as any).__fonosterEndpointSource as FonosterEndpointSource | undefined) || 'auto-detected';
+  const transportMode =
+    ((client as any).__fonosterTransportMode as FonosterTransportMode | undefined) || 'tls';
   const appsApi = new FonosterSDK.Applications(client);
   const numbersApi = new FonosterSDK.Numbers(client);
 
@@ -803,6 +1218,8 @@ export async function verifyFonosterConnection(
   return {
     ok: true,
     endpoint: resolvedEndpoint,
+    endpointSource,
+    transportMode,
     streamUrl,
     syncedAppRef,
     appAction,
@@ -865,6 +1282,8 @@ export async function dispatchFonosterOutboundCall(
   const resolvedEndpoint =
     ((client as any).__fonosterResolvedEndpoint as string | undefined) ||
     ((client as any).endpoint as string | undefined);
+  const endpointSource =
+    ((client as any).__fonosterEndpointSource as FonosterEndpointSource | undefined) || 'auto-detected';
   const transportMode =
     ((client as any).__fonosterTransportMode as FonosterTransportMode | undefined) || 'tls';
 
@@ -882,11 +1301,12 @@ export async function dispatchFonosterOutboundCall(
     );
   }
 
+  let ringTimeoutSeconds = FONOSTER_RING_TIMEOUT_SECONDS;
   const createCallRequest = {
     from: cleanFrom,
     to: cleanTo,
     appRef: cleanAppRef,
-    timeout: 45,
+    timeout: ringTimeoutSeconds,
     metadata: {
       callId: params.callId,
       deviceId: params.deviceId,
@@ -918,24 +1338,62 @@ export async function dispatchFonosterOutboundCall(
     );
   } catch (err: any) {
     const diag = formatFonosterError(err);
-    console.error(
-      '[Fonoster CreateCall] gRPC Calls.CreateCall FAILED:',
-      JSON.stringify({
-        endpoint: resolvedEndpoint || 'default',
-        transportMode,
-        from: createCallRequest.from,
-        to: createCallRequest.to,
-        appRef: createCallRequest.appRef,
-        error: diag,
-      })
-    );
-    const wrapped: any = new Error(
-      `Fonoster CreateCall rejected by ${resolvedEndpoint || 'server'}: ${diag.summary}`
-    );
-    wrapped.code = diag.code;
-    wrapped.details = diag.details;
-    wrapped.cause = err;
-    throw wrapped;
+    const isTimeoutValidationErr =
+      diag.code === 3 && /timeout/i.test(`${diag.details || ''} ${diag.message || ''}`);
+
+    if (isTimeoutValidationErr && createCallRequest.timeout > 60) {
+      ringTimeoutSeconds = 60;
+      const fallbackRequest = { ...createCallRequest, timeout: ringTimeoutSeconds };
+      console.warn(
+        `[Fonoster CreateCall] Server rejected timeout=${createCallRequest.timeout}s (${diag.summary}); retrying with timeout=60s.`
+      );
+      try {
+        createdCall = await withTimeout(
+          callsApi.createCall(fallbackRequest),
+          20000,
+          'Fonoster Calls.CreateCall'
+        );
+      } catch (fallbackErr: any) {
+        const fallbackDiag = formatFonosterError(fallbackErr);
+        console.error(
+          '[Fonoster CreateCall] gRPC Calls.CreateCall FAILED (60s fallback):',
+          JSON.stringify({
+            endpoint: resolvedEndpoint || 'default',
+            transportMode,
+            from: fallbackRequest.from,
+            to: fallbackRequest.to,
+            appRef: fallbackRequest.appRef,
+            error: fallbackDiag,
+          })
+        );
+        const wrapped: any = new Error(
+          `Fonoster CreateCall rejected by ${resolvedEndpoint || 'server'}: ${fallbackDiag.summary}`
+        );
+        wrapped.code = fallbackDiag.code;
+        wrapped.details = fallbackDiag.details;
+        wrapped.cause = fallbackErr;
+        throw wrapped;
+      }
+    } else {
+      console.error(
+        '[Fonoster CreateCall] gRPC Calls.CreateCall FAILED:',
+        JSON.stringify({
+          endpoint: resolvedEndpoint || 'default',
+          transportMode,
+          from: createCallRequest.from,
+          to: createCallRequest.to,
+          appRef: createCallRequest.appRef,
+          error: diag,
+        })
+      );
+      const wrapped: any = new Error(
+        `Fonoster CreateCall rejected by ${resolvedEndpoint || 'server'}: ${diag.summary}`
+      );
+      wrapped.code = diag.code;
+      wrapped.details = diag.details;
+      wrapped.cause = err;
+      throw wrapped;
+    }
   }
 
   const callRef = typeof createdCall?.ref === 'string' ? createdCall.ref.trim() : '';
@@ -962,6 +1420,7 @@ export async function dispatchFonosterOutboundCall(
       appRef: cleanAppRef,
       from: cleanFrom,
       to: cleanTo,
+      timeout: ringTimeoutSeconds,
     })
   );
 
@@ -984,8 +1443,10 @@ export async function dispatchFonosterOutboundCall(
     getCallRecord,
     appRef: cleanAppRef,
     endpoint: resolvedEndpoint,
+    endpointSource,
     transportMode,
     streamUrl,
+    ringTimeoutSeconds,
     appCreated: created,
     appUpdated: updated,
   };
@@ -993,11 +1454,12 @@ export async function dispatchFonosterOutboundCall(
 
 export async function fetchFonosterRecording(
   creds: FonosterCredentials,
-  callRef: string
+  callRef: string,
+  appBaseUrl?: string
 ): Promise<{ buffer: Buffer; contentType: string } | null> {
   if (!callRef) return null;
   try {
-    const client = await createAuthenticatedFonosterClient(creds);
+    const client = await createAuthenticatedFonosterClient(creds, appBaseUrl);
     const recordsApi = new FonosterSDK.CallRecords(client);
     const rec = await recordsApi.getRecording(callRef);
     if (rec?.data && rec.data.byteLength > 128) {
@@ -1332,7 +1794,7 @@ export function detectSingleToneFrame(
 
   const cosW = Math.max(-1, Math.min(1, num / (2 * energy)));
   const freqHz = (Math.acos(cosW) / (2 * Math.PI)) * effectiveRate;
-  if (freqHz < 420 || freqHz > 1700) return null;
+  if (freqHz < 350 || freqHz > 2100) return null;
 
   let resSq = 0;
   const twoCosW = 2 * cosW;
@@ -1363,6 +1825,8 @@ function handleDualProtocolSocket(ws: WebSocket, hooks: FonosterVoiceBridgeHooks
   let pickupContinuousSpeechMs = 0;
   let pickupVoicedMs = 0;
   let pickupTrailingSilenceMs = 0;
+  let postGreetTalkOverVoicedMs = 0;
+  let greetStartedAtMs = 0;
   let toneLockCount = 0;
   let toneLockFreqHz = 0;
   let toneLockLastRms = 0;
@@ -1548,6 +2012,8 @@ function handleDualProtocolSocket(ws: WebSocket, hooks: FonosterVoiceBridgeHooks
       return;
     }
     activeState.greetStarted = true;
+    greetStartedAtMs = Date.now();
+    postGreetTalkOverVoicedMs = 0;
     clearFonosterAmdTimers(activeState);
     if (!activeState.amdResolved) {
       activeState.amdResolved = true;
@@ -1576,7 +2042,7 @@ function handleDualProtocolSocket(ws: WebSocket, hooks: FonosterVoiceBridgeHooks
     const frameSampleCount = negotiatedCodec === 'pcmu' ? frame.length : Math.floor(frame.length / 2);
     const frameMs = frameSampleCount > 0 ? (frameSampleCount / effectiveRate) * 1000 : 20;
 
-    // Layer 2A: Real-time single-frequency voicemail beep detector (420–1700 Hz sustained >= 280ms)
+    // Layer 2A: Real-time single-frequency voicemail beep detector (350–2100 Hz sustained >= 220ms)
     if (
       !beepDetected &&
       activeSessionObj &&
@@ -1588,14 +2054,14 @@ function handleDualProtocolSocket(ws: WebSocket, hooks: FonosterVoiceBridgeHooks
       if (tone) {
         if (
           toneLockCount === 0 ||
-          (Math.abs(tone.freqHz - toneLockFreqHz) <= 28 &&
-            Math.abs(tone.rms - toneLockLastRms) <= Math.max(0.03, toneLockLastRms * 0.25))
+          (Math.abs(tone.freqHz - toneLockFreqHz) <= 32 &&
+            Math.abs(tone.rms - toneLockLastRms) <= Math.max(0.03, toneLockLastRms * 0.28))
         ) {
           toneLockCount += 1;
           toneLockFreqHz =
             toneLockCount === 1 ? tone.freqHz : toneLockFreqHz * 0.8 + tone.freqHz * 0.2;
           toneLockLastRms = tone.rms;
-          if (toneLockCount >= 14) {
+          if (toneLockCount >= 11) {
             beepDetected = true;
             activeSessionObj.voicemailGreetingComplete = true;
             const hz = Math.round(toneLockFreqHz);
@@ -1612,31 +2078,47 @@ function handleDualProtocolSocket(ws: WebSocket, hooks: FonosterVoiceBridgeHooks
       }
     }
 
-    // Layer 2B: Smart real-time pickup cadence AMD (holds prompts during long voicemail monologues,
-    // responds snappily to short "Hello?" human pickups, and catches both immediate >=2.35s
-    // AND post-"Hey," >=2.8s uninterrupted voicemail monologues during the first 7s of pickup!)
+    // Layer 2B: Smart real-time pickup cadence + talk-over bot monologue detector (active for full first 18s!)
+    // Catches both classic long voicemail greetings AND human-like bots/screeners that say "Hello?" then keep
+    // talking straight through VoiceDrop's outbound greeting without pausing to listen!
     if (activeSessionObj?.answeredBy === 'voicemail' || activeSessionObj?.humanPickedUpAfterVoicemail || activeState.dtmfSeen) {
       return;
     }
     const elapsed = Date.now() - connectedAt;
     if (elapsed < 160) return;
-    if (activeState.greetStarted && elapsed > 7000) return;
+    if (activeState.greetStarted && elapsed > 18000) return;
 
     const rms = computeFrameRms(frame, negotiatedCodec);
     const isVoice = rms >= 0.022;
-    const monologueThresholdMs = activeState.greetStarted ? 2800 : 2350;
-    const voicedThresholdMs = activeState.greetStarted ? 1950 : 1550;
+    const monologueThresholdMs = activeState.greetStarted ? 2450 : 2150;
+    const voicedThresholdMs = activeState.greetStarted ? 1650 : 1450;
 
     if (isVoice) {
       voiceFramesSeen += 1;
       silenceAfterVoiceFrames = 0;
       pickupTrailingSilenceMs = 0;
 
+      // Track cumulative talk-over speech while VoiceDrop's greeting is playing (real humans pause & listen;
+      // recorded voicemails & AI call screeners keep talking straight over our voice!)
+      if (
+        activeState.greetStarted &&
+        greetStartedAtMs > 0 &&
+        Date.now() - greetStartedAtMs <= 12000
+      ) {
+        postGreetTalkOverVoicedMs += frameMs;
+        if (postGreetTalkOverVoicedMs >= 4200) {
+          pickupSpeechActive = false;
+          void triggerVoicemailDetected('fonoster_talkover_bot_detected');
+          return;
+        }
+      }
+
       if (!pickupSpeechActive && voiceFramesSeen >= 3) {
         pickupSpeechActive = true;
         pickupHadSpeech = true;
         pickupContinuousSpeechMs = voiceFramesSeen * frameMs;
         pickupVoicedMs = voiceFramesSeen * frameMs;
+        // Cancel any pending short-opener timer if a fake-human bot immediately resumes talking!
         if (activeState.pickupConfirmTimer) {
           clearTimeout(activeState.pickupConfirmTimer);
           activeState.pickupConfirmTimer = undefined;
@@ -1646,31 +2128,36 @@ function handleDualProtocolSocket(ws: WebSocket, hooks: FonosterVoiceBridgeHooks
         pickupVoicedMs += frameMs;
       }
 
-      // Continuous uninterrupted opening monologue = classic voicemail greeting!
+      // Continuous uninterrupted opening or talk-over monologue = voicemail or call-screener bot!
       if (
         pickupSpeechActive &&
         pickupContinuousSpeechMs >= monologueThresholdMs &&
         pickupVoicedMs >= voicedThresholdMs
       ) {
         pickupSpeechActive = false;
-        void triggerVoicemailDetected('fonoster_cadence_machine_start');
+        void triggerVoicemailDetected(
+          activeState.greetStarted ? 'fonoster_talkover_bot_detected' : 'fonoster_cadence_machine_start'
+        );
       }
     } else if (pickupSpeechActive) {
       silenceAfterVoiceFrames += 1;
       pickupTrailingSilenceMs += frameMs;
-      // Brief intra-word breath gaps (< 280ms) stay inside the opening monologue window
-      if (pickupTrailingSilenceMs < 280) {
+      // Brief intra-word breath gaps (< 320ms) stay inside the opening monologue window
+      if (pickupTrailingSilenceMs < 320) {
         pickupContinuousSpeechMs += frameMs;
         if (
           pickupContinuousSpeechMs >= monologueThresholdMs &&
           pickupVoicedMs >= voicedThresholdMs
         ) {
           pickupSpeechActive = false;
-          void triggerVoicemailDetected('fonoster_cadence_machine_start');
+          void triggerVoicemailDetected(
+            activeState.greetStarted ? 'fonoster_talkover_bot_detected' : 'fonoster_cadence_machine_start'
+          );
           return;
         }
       } else {
-        // Opening utterance paused cleanly — short greeting ("Hello?") = human!
+        // Opening utterance paused cleanly — confirm briefly so fake-human "Hello? [pause] Leave a message"
+        // bots that immediately resume speaking cancel the timer before VoiceDrop greets them!
         const burstMs = pickupContinuousSpeechMs;
         pickupSpeechActive = false;
         voiceFramesSeen = 0;
@@ -1680,19 +2167,15 @@ function handleDualProtocolSocket(ws: WebSocket, hooks: FonosterVoiceBridgeHooks
         pickupVoicedMs = 0;
 
         if (!activeState.greetStarted) {
-          if (burstMs < 1150) {
-            void triggerGreetingOnce('local_vad_human_pickup');
-          } else {
-            // Medium opening sentence (1.15s–2.35s): give Moonshine's ~80ms inference 280ms to inspect words first
-            if (activeState.pickupConfirmTimer) clearTimeout(activeState.pickupConfirmTimer);
-            const stateRef = activeState;
-            stateRef.pickupConfirmTimer = setTimeout(() => {
-              stateRef.pickupConfirmTimer = undefined;
-              if (!ended && !stateRef.greetStarted && activeSessionObj?.answeredBy !== 'voicemail') {
-                void triggerGreetingOnce('local_vad_human_pickup');
-              }
-            }, 280);
-          }
+          const confirmDelayMs = burstMs < 1100 ? 340 : 480;
+          if (activeState.pickupConfirmTimer) clearTimeout(activeState.pickupConfirmTimer);
+          const stateRef = activeState;
+          stateRef.pickupConfirmTimer = setTimeout(() => {
+            stateRef.pickupConfirmTimer = undefined;
+            if (!ended && !stateRef.greetStarted && activeSessionObj?.answeredBy !== 'voicemail') {
+              void triggerGreetingOnce('local_vad_human_pickup');
+            }
+          }, confirmDelayMs);
         }
       }
     } else {
@@ -1832,7 +2315,8 @@ function handleDualProtocolSocket(ws: WebSocket, hooks: FonosterVoiceBridgeHooks
 
     hooks.onSessionConnected(session, meta.callRef);
 
-    // Smart quiet-pickup gate: start greeting at 1.05s ONLY if the line stayed quiet (not mid-voicemail speech!)
+    // Smart quiet-pickup gate: start greeting at 1.55s ONLY if the line stayed quiet (gives delayed-start
+    // carrier voicemails & iOS Live Voicemail time to start talking before assuming human pickup!)
     state.amdFallbackTimer = setTimeout(() => {
       state.amdFallbackTimer = undefined;
       if (
@@ -1844,15 +2328,15 @@ function handleDualProtocolSocket(ws: WebSocket, hooks: FonosterVoiceBridgeHooks
       ) {
         void triggerGreetingOnce('immediate_pickup_cadence');
       }
-    }, 1050);
+    }, 1550);
 
-    // Safety ceiling: if noisy line never resolved voicemail/human within 4.2s, proceed smoothly
+    // Safety ceiling: if noisy line never resolved voicemail/human within 4.6s, proceed smoothly
     state.amdMaxWaitTimer = setTimeout(() => {
       state.amdMaxWaitTimer = undefined;
       if (!state.greetStarted && !ended && activeSessionObj?.answeredBy !== 'voicemail') {
         void triggerGreetingOnce('immediate_pickup_cadence');
       }
-    }, 4200);
+    }, 4600);
   };
 
   const finishSession = (reason: string) => {

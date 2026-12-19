@@ -139,15 +139,14 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
     endpoint: savedCarriersConfig?.fonoster?.endpoint || '',
     appRef: savedCarriersConfig?.fonoster?.appRef || '',
   });
-  const [showSelfHostedEndpoint, setShowSelfHostedEndpoint] = useState<boolean>(() =>
-    Boolean(savedCarriersConfig?.fonoster?.endpoint)
-  );
 
   const [showTokens, setShowTokens] = useState<Record<string, boolean>>({});
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
   const [savedSuccess, setSavedSuccess] = useState<string | null>(null);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const [fonosterTesting, setFonosterTesting] = useState(false);
+  const [fonosterDiscovering, setFonosterDiscovering] = useState(false);
+  const [discoveredEndpoints, setDiscoveredEndpoints] = useState<string[]>([]);
   const [fonosterTestResult, setFonosterTestResult] = useState<{
     ok: boolean;
     message: string;
@@ -195,9 +194,6 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
               appRef: '',
             }
       );
-      if (savedEndpoint) {
-        setShowSelfHostedEndpoint(true);
-      }
     } else if (savedConfig) {
       setTwilio(savedConfig);
     }
@@ -225,7 +221,10 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
 
   const currentSelectedCarrier = savedCarriersConfig?.activeCarrier || 'twilio';
 
-  const buildNormalizedConfig = (activeCarrier: TelephonyCarrier): CarriersConfig => {
+  const buildNormalizedConfig = (
+    activeCarrier: TelephonyCarrier,
+    fonosterOverride?: FonosterConfig
+  ): CarriersConfig => {
     const normTwilio: TwilioConfig = {
       ...twilio,
       phoneNumber: twilio.phoneNumber ? normalizeE164Phone(twilio.phoneNumber) : '',
@@ -242,13 +241,16 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
       ...signalwire,
       phoneNumber: signalwire.phoneNumber ? normalizeE164Phone(signalwire.phoneNumber) : '',
     };
-    const cleanFonosterEndpoint = (fonoster.endpoint || '').trim();
-    const cleanFonosterAppRef = (fonoster.appRef || '').trim();
+    const srcFonoster = fonosterOverride || fonoster;
+    const cleanFonosterEndpoint = (srcFonoster.endpoint || '').trim();
+    const cleanFonosterAppRef = (srcFonoster.appRef || '').trim();
     const normFonoster: FonosterConfig = {
-      projectId: fonoster.projectId.trim(),
-      accessKeyId: fonoster.accessKeyId.trim(),
-      accessKeySecret: fonoster.accessKeySecret.trim(),
-      phoneNumber: fonoster.phoneNumber.trim() ? normalizeE164Phone(fonoster.phoneNumber.trim()) : '',
+      projectId: srcFonoster.projectId.trim(),
+      accessKeyId: srcFonoster.accessKeyId.trim(),
+      accessKeySecret: srcFonoster.accessKeySecret.trim(),
+      phoneNumber: srcFonoster.phoneNumber.trim()
+        ? normalizeE164Phone(srcFonoster.phoneNumber.trim())
+        : '',
       ...(cleanFonosterEndpoint ? { endpoint: cleanFonosterEndpoint } : {}),
       ...(cleanFonosterAppRef ? { appRef: cleanFonosterAppRef } : {}),
     };
@@ -288,24 +290,77 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
     setSavedSuccess(`${activeCarrierTab.toUpperCase()} credentials saved successfully!`);
     setTimeout(() => setSavedSuccess(null), 2500);
 
-    // Automatically sync Fonoster Stream App on save so Speech/Vendor/Transcriber stay None & PCM16 16kHz
+    // Automatically sync Fonoster Stream App on save so Speech/Vendor/Transcriber stay None & Twilio Media Stream stays active
     if (
       activeCarrierTab === 'fonoster' &&
       updated.fonoster?.projectId &&
       updated.fonoster?.accessKeyId &&
       updated.fonoster?.accessKeySecret
     ) {
-      void handleVerifyFonoster();
+      void handleVerifyFonoster(updated.fonoster);
     }
   };
 
-  const handleVerifyFonoster = async () => {
+  const handleAutoDetectFonoster = async () => {
+    setFonosterDiscovering(true);
     setFonosterTestResult(null);
-    const cleanProjectId = fonoster.projectId.trim();
-    const cleanAccessKeyId = fonoster.accessKeyId.trim();
-    const cleanAccessKeySecret = fonoster.accessKeySecret.trim();
-    const cleanPhoneNumber = fonoster.phoneNumber.trim();
-    const cleanEndpoint = (fonoster.endpoint || '').trim();
+    try {
+      const originQuery =
+        typeof window !== 'undefined' && window.location.origin
+          ? `?origin=${encodeURIComponent(window.location.origin)}`
+          : '';
+      const res = await fetch(`/api/fonoster/discover${originQuery}`, {
+        method: 'GET',
+        headers: {
+          ...getDeviceHeaders(),
+        },
+      });
+      const data = await res.json();
+      const detected: string[] = Array.isArray(data?.detectedEndpoints) ? data.detectedEndpoints : [];
+      setDiscoveredEndpoints(detected);
+      if (detected.length > 0) {
+        const picked = detected[0];
+        const updatedFonoster: FonosterConfig = {
+          ...fonoster,
+          endpoint: picked,
+          appRef: '',
+        };
+        const normalized = buildNormalizedConfig(currentSelectedCarrier, updatedFonoster);
+        onSaveCarriersConfig(normalized);
+        setFonosterTestResult({
+          ok: true,
+          message: `Auto-detected Fonoster server: ${picked}`,
+          detail:
+            detected.length > 1
+              ? `Found ${detected.length} open endpoints (${detected.join(', ')}). Click "Test Connection & Sync Voice App" to verify your API keys on ${picked}.`
+              : `Click "Test Connection & Sync Voice App" to verify your API keys and sync your Voice App on ${picked}.`,
+        });
+      } else {
+        setFonosterTestResult({
+          ok: false,
+          message: 'No local/co-hosted Fonoster port (8443, 8449, 50051, 443) responded on this host.',
+          detail:
+            'If your Fonoster server is hosted on another IP or domain, enter it above (e.g. your-server-ip:8443) and click "Test Connection & Sync Voice App".',
+        });
+      }
+    } catch (err: any) {
+      setFonosterTestResult({
+        ok: false,
+        message: err?.message || 'Failed to scan for Fonoster server.',
+      });
+    } finally {
+      setFonosterDiscovering(false);
+    }
+  };
+
+  const handleVerifyFonoster = async (overrideFonoster?: FonosterConfig) => {
+    setFonosterTestResult(null);
+    const src = overrideFonoster || fonoster;
+    const cleanProjectId = src.projectId.trim();
+    const cleanAccessKeyId = src.accessKeyId.trim();
+    const cleanAccessKeySecret = src.accessKeySecret.trim();
+    const cleanPhoneNumber = src.phoneNumber.trim();
+    const cleanEndpoint = (src.endpoint || '').trim();
 
     if (!cleanProjectId || !cleanAccessKeyId || !cleanAccessKeySecret) {
       setFonosterTestResult({
@@ -329,13 +384,11 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
           accessKeySecret: cleanAccessKeySecret,
           endpoint: cleanEndpoint || undefined,
           syncApp: true,
+          clientOrigin: typeof window !== 'undefined' ? window.location.origin : undefined,
         }),
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
-        if (data?.needsSelfHostedEndpoint) {
-          setShowSelfHostedEndpoint(true);
-        }
         setFonosterTestResult({
           ok: false,
           message: data.error || 'Fonoster authentication failed. Double-check your workspace and API keys.',
@@ -352,21 +405,25 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
         typeof data.syncedAppRef === 'string' && data.syncedAppRef.trim()
           ? data.syncedAppRef.trim()
           : (fonoster.appRef || '').trim();
+      const resolvedEndpoint =
+        typeof data.endpoint === 'string' && data.endpoint.trim()
+          ? data.endpoint.trim()
+          : cleanEndpoint;
+      const shouldPersistEndpoint =
+        Boolean(resolvedEndpoint) &&
+        (Boolean(cleanEndpoint) || data.endpointSource !== 'cloud');
+
       const updatedFonoster: FonosterConfig = {
         projectId: cleanProjectId,
         accessKeyId: cleanAccessKeyId,
         accessKeySecret: cleanAccessKeySecret,
         phoneNumber: resolvedPhone ? normalizeE164Phone(resolvedPhone) : '',
-        ...(cleanEndpoint ? { endpoint: cleanEndpoint } : {}),
+        ...(shouldPersistEndpoint ? { endpoint: resolvedEndpoint } : {}),
         ...(resolvedAppRef ? { appRef: resolvedAppRef } : {}),
       };
-      setFonoster(updatedFonoster);
 
-      const normalized = buildNormalizedConfig(currentSelectedCarrier);
-      onSaveCarriersConfig({
-        ...normalized,
-        fonoster: updatedFonoster,
-      });
+      const normalized = buildNormalizedConfig(currentSelectedCarrier, updatedFonoster);
+      onSaveCarriersConfig(normalized);
 
       const appLabel =
         data.appAction === 'created'
@@ -375,13 +432,20 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
           ? 'Synced Voice Stream App'
           : 'Connected to Voice Stream App';
 
+      const sourceLabel =
+        data.endpointSource === 'auto-detected'
+          ? 'Auto-Detected'
+          : data.endpointSource === 'manual'
+          ? 'Configured'
+          : data.endpointSource === 'cloud'
+          ? 'Fonoster Cloud'
+          : 'Server Env';
       const numCount = Array.isArray(data.numbers) ? data.numbers.length : 0;
-      const endpointNote = data.endpoint ? ` Endpoint: ${data.endpoint}.` : '';
-      const audioSummary = ` Protocol: Fonoster · Audio: ${data.audioFormat || 'PCM16 16 kHz'} · Speech/Transcriber: None (Internal TTS).`;
+      const endpointNote = resolvedEndpoint ? ` Server: ${resolvedEndpoint} (${sourceLabel}).` : '';
       setFonosterTestResult({
         ok: true,
         message: `Connected to Fonoster! ${appLabel}.`,
-        detail: `${numCount} workspace number${numCount === 1 ? '' : 's'} found.${endpointNote}${audioSummary}${
+        detail: `${numCount} workspace number${numCount === 1 ? '' : 's'} found.${endpointNote}${
           data.warning ? ` Note: ${data.warning}` : ''
         }`,
       });
@@ -987,47 +1051,103 @@ export const CarrierSettingsView: React.FC<CarrierSettingsViewProps> = ({
                   </p>
                 </div>
 
-                {/* Collapsed Self-Hosted Server Address Toggle (hidden by default to keep form clean) */}
+                {/* Self-Hosted / Auto-Detected Fonoster Server Address */}
                 <div>
-                  <button
-                    type="button"
-                    onClick={() => setShowSelfHostedEndpoint((prev) => !prev)}
-                    className="text-[11px] text-slate-400 hover:text-indigo-400 transition-colors flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Server className="w-3 h-3" />
-                    <span>
-                      {showSelfHostedEndpoint
-                        ? 'Hide self-hosted Fonoster server address'
-                        : 'Using a self-hosted Fonoster server? Set server address'}
-                    </span>
-                  </button>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
+                      <Server className="w-3.5 h-3.5 text-slate-400" />
+                      <span>Fonoster Server Address</span>
+                      <span className="text-[10px] font-normal text-slate-500">(Auto-Detected or Custom)</span>
+                    </label>
+                    <div className="flex items-center gap-2">
+                      {fonoster.endpoint && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const updatedFonoster: FonosterConfig = {
+                              ...fonoster,
+                              endpoint: '',
+                              appRef: '',
+                            };
+                            const normalized = buildNormalizedConfig(currentSelectedCarrier, updatedFonoster);
+                            onSaveCarriersConfig(normalized);
+                          }}
+                          className="text-[11px] text-slate-400 hover:text-slate-200 transition-colors cursor-pointer"
+                        >
+                          Reset to Auto
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleAutoDetectFonoster}
+                        disabled={fonosterDiscovering}
+                        className="text-[11px] text-indigo-400 hover:text-indigo-300 font-semibold flex items-center gap-1 transition-colors disabled:opacity-60 cursor-pointer"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${fonosterDiscovering ? 'animate-spin' : ''}`} />
+                        <span>{fonosterDiscovering ? 'Scanning...' : 'Auto-Detect Server'}</span>
+                      </button>
+                    </div>
+                  </div>
 
-                  {showSelfHostedEndpoint && (
-                    <div className="mt-2">
-                      <div className="relative">
-                        <input
-                          type="text"
-                          value={fonoster.endpoint || ''}
-                          onChange={(e) => setFonoster({ ...fonoster, endpoint: e.target.value.trim() })}
-                          placeholder="your-server-ip:8449 or fonoster.yourdomain.com"
-                          className="w-full min-h-[44px] pl-9 pr-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
-                        />
-                        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
-                          <Globe className="w-3.5 h-3.5" />
-                        </div>
-                      </div>
-                      <p className="text-[11px] text-slate-500 mt-1">
-                        Leave blank when using Fonoster Cloud or when VoiceDrop is deployed on the same VPS (auto-detected). Required only when connecting from a remote preview to your self-hosted server.
-                      </p>
+                  <div className="relative">
+                    <input
+                      type="text"
+                      value={fonoster.endpoint || ''}
+                      onChange={(e) => {
+                        const nextEndpoint = e.target.value.trim();
+                        setFonoster({
+                          ...fonoster,
+                          endpoint: nextEndpoint,
+                          // Clear cached Voice App ref whenever server address changes so it cleanly re-syncs
+                          appRef: nextEndpoint !== (fonoster.endpoint || '') ? '' : fonoster.appRef,
+                        });
+                      }}
+                      placeholder="Auto-detect hosted server, or enter IP:8443 / domain"
+                      className="w-full min-h-[44px] pl-9 pr-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+                    />
+                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
+                      <Globe className="w-3.5 h-3.5" />
+                    </div>
+                  </div>
+
+                  {discoveredEndpoints.length > 1 && (
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                      <span className="text-[10px] text-slate-500">Detected:</span>
+                      {discoveredEndpoints.slice(0, 5).map((ep) => (
+                        <button
+                          key={ep}
+                          type="button"
+                          onClick={() => {
+                            const updatedFonoster: FonosterConfig = {
+                              ...fonoster,
+                              endpoint: ep,
+                              appRef: '',
+                            };
+                            const normalized = buildNormalizedConfig(currentSelectedCarrier, updatedFonoster);
+                            onSaveCarriersConfig(normalized);
+                          }}
+                          className={`px-2 py-0.5 rounded-md font-mono text-[10px] border transition-colors cursor-pointer ${
+                            fonoster.endpoint === ep
+                              ? 'bg-indigo-500/20 border-indigo-500/50 text-indigo-300'
+                              : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white hover:border-slate-700'
+                          }`}
+                        >
+                          {ep}
+                        </button>
+                      ))}
                     </div>
                   )}
+
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Leave blank to automatically detect your hosted Fonoster server (ports 8443, 8449, 50051, 443), or enter a specific server address like <span className="font-mono text-slate-400">your-server-ip:8443</span>. Calls always dispatch to the verified server shown here.
+                  </p>
                 </div>
 
                 {/* Live Fonoster Connection Test & Voice App Auto-Sync */}
                 <div className="pt-1 space-y-2">
                   <button
                     type="button"
-                    onClick={handleVerifyFonoster}
+                    onClick={() => void handleVerifyFonoster()}
                     disabled={fonosterTesting}
                     className="w-full sm:w-auto min-h-[42px] px-4 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 text-xs font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-60 cursor-pointer"
                   >

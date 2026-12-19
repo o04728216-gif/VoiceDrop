@@ -8,6 +8,7 @@ import { fileURLToPath } from 'url';
 import twilio from 'twilio';
 import {
   attachFonosterVoiceServer,
+  discoverFonosterEndpoints,
   dispatchFonosterOutboundCall,
   fetchFonosterRecording,
   getActiveFonosterState,
@@ -244,6 +245,12 @@ interface StoredDevicePrompts {
 }
 
 const devicePromptsMap = new Map<string, StoredDevicePrompts>();
+
+// Strictly device-scoped verified Fonoster endpoints (keyed by deviceId:workspaceId:accessKeyId)
+const deviceVerifiedFonosterEndpoints = new Map<
+  string,
+  { endpoint: string; appRef?: string; source: string; updatedAt: number }
+>();
 
 function loadDevicePromptsFromDisk() {
   try {
@@ -830,12 +837,13 @@ app.post('/api/call/initiate', async (req: Request, res: Response) => {
           to: formattedTo,
           from: twilioPhone,
           url: outboundUrl,
+          timeout: 120,
           statusCallback: statusCallbackUrl,
           statusCallbackEvent: ['initiated', 'ringing', 'answered', 'completed'],
           statusCallbackMethod: 'POST',
           machineDetection: 'Enable',
-          machineDetectionTimeout: 8,
-          machineDetectionSpeechThreshold: 1900,
+          machineDetectionTimeout: 10,
+          machineDetectionSpeechThreshold: 1700,
           machineDetectionSpeechEndThreshold: 1000,
           machineDetectionSilenceTimeout: 2500,
           asyncAmd: 'true',
@@ -906,6 +914,7 @@ app.post('/api/call/initiate', async (req: Request, res: Response) => {
             to: formattedTo,
             answer_url: answerUrl,
             answer_method: 'POST',
+            ring_timeout: 120,
             hangup_url: statusUrl,
             hangup_method: 'POST',
             machine_detection: 'true',
@@ -965,6 +974,7 @@ app.post('/api/call/initiate', async (req: Request, res: Response) => {
           to: formattedTo,
           from: telnyxPhone,
           url: texmlUrl,
+          timeout_secs: 120,
           status_callback: statusUrl,
           connection_id: telnyxConnectionId,
           answering_machine_detection: 'detect',
@@ -1044,10 +1054,11 @@ app.post('/api/call/initiate', async (req: Request, res: Response) => {
           To: formattedTo,
           From: signalwirePhone || '',
           Url: lamlUrl,
+          Timeout: '120',
           StatusCallback: statusUrl,
           MachineDetection: 'Enable',
-          MachineDetectionTimeout: '8',
-          MachineDetectionSpeechThreshold: '1900',
+          MachineDetectionTimeout: '10',
+          MachineDetectionSpeechThreshold: '1700',
           MachineDetectionSpeechEndThreshold: '1000',
           MachineDetectionSilenceTimeout: '2500',
           AsyncAmd: 'true',
@@ -1102,13 +1113,21 @@ app.post('/api/call/initiate', async (req: Request, res: Response) => {
           message: `Live SignalWire call placed to ${formattedTo}!`,
         });
       } else if (carrier === 'fonoster') {
+        // Strictly honor the browser-entered endpoint when provided; if blank, pass this device's
+        // last verified endpoint only as a soft fast-path hint so live auto-discovery still runs if stale!
+        const deviceEndpointKey = `${deviceId}:${fonosterProjectId}:${fonosterAccessKeyId}`;
+        const deviceVerified = deviceVerifiedFonosterEndpoints.get(deviceEndpointKey);
+        const effectiveFonosterAppRef = fonosterAppRef || deviceVerified?.appRef || undefined;
+        const displayTargetEndpoint = fonosterEndpoint || deviceVerified?.endpoint || undefined;
+
         const fonosterCreds: FonosterCredentials = {
           projectId: fonosterProjectId,
           accessKeyId: fonosterAccessKeyId,
           accessKeySecret: fonosterAccessKeySecret,
           phoneNumber: fonosterPhone,
-          appRef: fonosterAppRef || undefined,
+          appRef: effectiveFonosterAppRef,
           endpoint: fonosterEndpoint || undefined,
+          preferredEndpoint: !fonosterEndpoint ? deviceVerified?.endpoint : undefined,
         };
 
         console.log(
@@ -1118,8 +1137,9 @@ app.post('/api/call/initiate', async (req: Request, res: Response) => {
             from: fonosterPhone,
             to: formattedTo,
             workspaceId: fonosterProjectId,
-            configuredEndpoint: fonosterEndpoint || process.env.FONOSTER_ENDPOINT || '(auto)',
-            preferredAppRef: fonosterAppRef || '(auto)',
+            browserEndpoint: fonosterEndpoint || '(auto-detect)',
+            preferredHintEndpoint: !fonosterEndpoint ? (deviceVerified?.endpoint || '(none)') : '(overridden)',
+            preferredAppRef: effectiveFonosterAppRef || '(auto)',
             appBaseUrl,
             recordCall: shouldRecord,
           })
@@ -1127,8 +1147,10 @@ app.post('/api/call/initiate', async (req: Request, res: Response) => {
 
         addSessionEvent(newSession, {
           type: 'system',
-          title: 'Dispatching Fonoster Cloud Call',
-          description: `Authenticating Fonoster workspace and sending gRPC CreateCall from ${fonosterPhone} to ${formattedTo}...`,
+          title: 'Dispatching Fonoster Call',
+          description: displayTargetEndpoint
+            ? `Connecting to Fonoster server ${displayTargetEndpoint} and sending gRPC CreateCall from ${fonosterPhone} to ${formattedTo}...`
+            : `Auto-detecting Fonoster server and sending gRPC CreateCall from ${fonosterPhone} to ${formattedTo}...`,
         });
 
         // Pre-synthesize all spoken prompts into memory while Fonoster is dialing
@@ -1162,6 +1184,16 @@ app.post('/api/call/initiate', async (req: Request, res: Response) => {
           throw new Error('Fonoster CreateCall succeeded without returning a Call Ref.');
         }
 
+        const resolvedDispatchEndpoint = dispatched.endpoint || displayTargetEndpoint || undefined;
+        if (resolvedDispatchEndpoint) {
+          deviceVerifiedFonosterEndpoints.set(deviceEndpointKey, {
+            endpoint: resolvedDispatchEndpoint,
+            appRef: dispatched.appRef,
+            source: dispatched.endpointSource || 'auto-detected',
+            updatedAt: Date.now(),
+          });
+        }
+
         saveCallCredentials(callId, {
           deviceId,
           carrier: 'fonoster',
@@ -1169,7 +1201,7 @@ app.post('/api/call/initiate', async (req: Request, res: Response) => {
           fonosterAccessKeyId,
           fonosterAccessKeySecret,
           fonosterAppRef: dispatched.appRef,
-          fonosterEndpoint: dispatched.endpoint || fonosterEndpoint || undefined,
+          fonosterEndpoint: resolvedDispatchEndpoint,
         });
 
         newSession.providerCallSid = dispatched.ref;
@@ -1183,13 +1215,14 @@ app.post('/api/call/initiate', async (req: Request, res: Response) => {
         addSessionEvent(newSession, {
           type: 'call-state',
           title: 'Fonoster Call Dispatched',
-          description: `Fonoster Call Ref: ${dispatched.ref} via ${dispatched.endpoint || 'Fonoster'} (${dispatched.transportMode}). Stream App: ${dispatched.appRef}${
+          description: `Fonoster Call Ref: ${dispatched.ref} via ${resolvedDispatchEndpoint || 'Fonoster'} (${dispatched.endpointSource || 'auto-detected'}, ${dispatched.transportMode}). Stream App: ${dispatched.appRef}${
             dispatched.appCreated ? ' (auto-created)' : dispatched.appUpdated ? ' (synced)' : ''
           }.`,
           data: {
             callRef: dispatched.ref,
             appRef: dispatched.appRef,
-            endpoint: dispatched.endpoint,
+            endpoint: resolvedDispatchEndpoint,
+            endpointSource: dispatched.endpointSource,
             transportMode: dispatched.transportMode,
             streamUrl: dispatched.streamUrl,
           },
@@ -1200,6 +1233,291 @@ app.post('/api/call/initiate', async (req: Request, res: Response) => {
           let receivedTerminalUpdate = false;
           let lastStatusSeen = '';
           let lastCauseSeen = '';
+          let postAnswerWatchdogStarted = false;
+          const ringTimeoutSec = dispatched.ringTimeoutSeconds || 120;
+
+          const startPostAnswerWatchdog = (answeredAtMs: number) => {
+            if (postAnswerWatchdogStarted) return;
+            postAnswerWatchdogStarted = true;
+
+            // Fast post-answer watchdog: Fonoster TrackCall ends at ANSWER and does NOT stream hangup events.
+            // Poll Fonoster CDR (Calls.GetCall) every 650ms AND support instant on-demand checks when
+            // inbound media stalls so VoiceDrop hangs up right alongside the recipient (< 1s)!
+            void (async () => {
+              const maxWatchMs = 10 * 60 * 1000;
+              const fastInitialDelays = [750, 850, 950];
+              const steadyPollMs = 650;
+              const wsConnectTimeoutMs = 5200;
+              let checkIndex = 0;
+              let wakeNow: (() => void) | null = null;
+
+              fonosterImmediateCdrCheckers.set(callId, () => {
+                const fn = wakeNow;
+                wakeNow = null;
+                fn?.();
+              });
+
+              try {
+                while (Date.now() - answeredAtMs < maxWatchMs) {
+                  const delay =
+                    checkIndex < fastInitialDelays.length
+                      ? fastInitialDelays[checkIndex]
+                      : steadyPollMs;
+                  checkIndex += 1;
+                  await new Promise<void>((resolve) => {
+                    const t = setTimeout(() => {
+                      wakeNow = null;
+                      resolve();
+                    }, delay);
+                    wakeNow = () => {
+                      clearTimeout(t);
+                      resolve();
+                    };
+                  });
+
+                  const live = getSessionById(callId);
+                  if (
+                    !live ||
+                    ['completed', 'failed', 'busy', 'no-answer'].includes(live.status)
+                  ) {
+                    break;
+                  }
+
+                  const activeVoice = getActiveFonosterState(callId);
+                  const cdr = await dispatched.getCallRecord(dispatched.ref);
+                  const cdrStatus = cdr?.status ? String(cdr.status).toUpperCase() : '';
+                  const cdrEnded = Boolean(
+                    cdr &&
+                      ((typeof cdr.endedAt === 'number' && cdr.endedAt > 0) ||
+                        (cdrStatus && cdrStatus !== 'UNKNOWN'))
+                  );
+
+                  if (cdrEnded) {
+                    const isNormal = cdrStatus === 'NORMAL_CLEARING';
+                    stopFonosterPlayback(callId);
+                    live.isRecipientSpeaking = false;
+                    if (Array.isArray(live.speechTranscripts)) {
+                      for (const t of live.speechTranscripts) {
+                        if (t.isPartial) t.isPartial = false;
+                      }
+                    }
+                    live.status = isNormal ? 'completed' : 'failed';
+                    live.completedAt = new Date().toISOString();
+                    if (typeof cdr?.duration === 'number' && cdr.duration > 0) {
+                      live.duration = cdr.duration;
+                    } else if (live.answeredAt) {
+                      live.duration = Math.max(
+                        1,
+                        Math.round((Date.now() - new Date(live.answeredAt).getTime()) / 1000)
+                      );
+                    }
+                    if (activeVoice) {
+                      void hangupFonosterCall(callId);
+                    }
+                    persistSessionsToDisk();
+
+                    const neverConnectedWs = !activeVoice && !live.promptsStarted;
+                    const isAisPreview = /ais-(dev|pre)-.*\.run\.app/i.test(dispatched.streamUrl);
+                    console.warn(
+                      `[Fonoster Watchdog] Call ended on Fonoster CDR callId=${callId} ref=${dispatched.ref}:`,
+                      JSON.stringify({
+                        cdrStatus,
+                        duration: cdr?.duration,
+                        endedAt: cdr?.endedAt,
+                        neverConnectedWs,
+                        streamUrl: dispatched.streamUrl,
+                      })
+                    );
+
+                    addSessionEvent(live, {
+                      type: neverConnectedWs || !isNormal ? 'error' : 'call-state',
+                      title: neverConnectedWs
+                        ? 'Call Dropped Upon Pickup (Voice Stream Unreachable)'
+                        : isNormal
+                        ? 'Call Ended on Phone (Fonoster CDR)'
+                        : `Call Terminated by Fonoster (${cdrStatus})`,
+                      description: neverConnectedWs
+                        ? isAisPreview
+                          ? `Fonoster ended call ${dispatched.ref} (${cdrStatus || 'HANGUP'}) because AI Studio preview URLs (${dispatched.streamUrl}) require Google login cookies (HTTP 302) and block Fonoster WebSockets. Test from your deployed public server (Coolify) or set FONOSTER_STREAM_URL.`
+                          : `Fonoster ended call ${dispatched.ref} (${cdrStatus || 'HANGUP'}) after pickup because AppBridge never connected to ${dispatched.streamUrl}. Verify that URL is reachable from your Fonoster server over WebSocket (valid TLS / no auth proxy / no hairpin NAT) or set FONOSTER_STREAM_URL.`
+                        : `Fonoster CDR reported ${cdrStatus || 'ENDED'} (duration: ${live.duration || 0}s). Stopped active timer and audio playback.`,
+                      data: {
+                        callRef: dispatched.ref,
+                        cdrStatus,
+                        duration: cdr?.duration,
+                        neverConnectedWs,
+                        streamUrl: dispatched.streamUrl,
+                      },
+                    });
+                    void finalizeCallRecording(live);
+                    break;
+                  }
+
+                  // If 5.2+ seconds passed after ANSWER and AppBridge still never connected to /api/fonoster/stream,
+                  // Fonoster's ~2.5s AppBridge dial timeout has already fired and dropped the call.
+                  if (
+                    !activeVoice &&
+                    !live.promptsStarted &&
+                    Date.now() - answeredAtMs >= wsConnectTimeoutMs
+                  ) {
+                    live.status = 'failed';
+                    live.completedAt = new Date().toISOString();
+                    persistSessionsToDisk();
+                    const isAisPreview = /ais-(dev|pre)-.*\.run\.app/i.test(dispatched.streamUrl);
+                    console.error(
+                      `[Fonoster Watchdog] AppBridge never connected to ${dispatched.streamUrl} within ${wsConnectTimeoutMs}ms of ANSWER for callId=${callId} ref=${dispatched.ref}`
+                    );
+                    addSessionEvent(live, {
+                      type: 'error',
+                      title: 'Fonoster Voice Stream Never Connected',
+                      description: isAisPreview
+                        ? `Phone answered, but AI Studio preview URLs (${dispatched.streamUrl}) require login cookies and block Fonoster WebSockets. Deploy to your public server (Coolify) or set FONOSTER_STREAM_URL so calls connect upon pickup.`
+                        : `Phone answered, but Fonoster AppBridge never opened WebSocket ${dispatched.streamUrl} within ${Math.round(wsConnectTimeoutMs / 1000)}s (Fonoster hangs up after ~2.5s when unreachable). Check TLS/proxy/firewall or set FONOSTER_STREAM_URL on your server.`,
+                      data: { callRef: dispatched.ref, streamUrl: dispatched.streamUrl },
+                    });
+                    void finalizeCallRecording(live);
+                    break;
+                  }
+                }
+              } finally {
+                fonosterImmediateCdrCheckers.delete(callId);
+              }
+            })();
+          };
+
+          // Resilient fallback if the TrackCall gRPC stream closes or resets while the phone is STILL ringing
+          // (e.g., reverse proxy idle timeout): keep the call ringing and monitor Fonoster CDR + WebSocket pickup
+          // until the recipient answers or the carrier naturally ends ringing!
+          const monitorRingingUntilOutcome = async (reason: string, streamErr?: any) => {
+            const initialSession = getSessionById(callId);
+            if (
+              !initialSession ||
+              !['queued', 'initiating', 'ringing'].includes(initialSession.status)
+            ) {
+              return;
+            }
+            if (getActiveFonosterState(callId)) {
+              startPostAnswerWatchdog(
+                initialSession.answeredAt ? new Date(initialSession.answeredAt).getTime() : Date.now()
+              );
+              return;
+            }
+
+            const startedAtMs = new Date(initialSession.createdAt).getTime();
+            const maxRingWatchMs = (ringTimeoutSec + 20) * 1000;
+            let loggedStillRinging = false;
+
+            while (Date.now() - startedAtMs < maxRingWatchMs) {
+              const live = getSessionById(callId);
+              if (!live) return;
+
+              // If the call already transitioned to answered/active (via /api/fonoster/stream WebSocket), hand off cleanly!
+              if (
+                getActiveFonosterState(callId) ||
+                ['in-progress', 'collecting-input', 'awaiting-operator'].includes(live.status)
+              ) {
+                startPostAnswerWatchdog(
+                  live.answeredAt ? new Date(live.answeredAt).getTime() : Date.now()
+                );
+                return;
+              }
+              if (['completed', 'failed', 'busy', 'no-answer'].includes(live.status)) {
+                return;
+              }
+
+              const cdr = await dispatched.getCallRecord(dispatched.ref);
+              const cdrStatus = cdr?.status ? String(cdr.status).toUpperCase() : '';
+              const cdrEnded = Boolean(
+                cdr &&
+                  ((typeof cdr.endedAt === 'number' && cdr.endedAt > 0) ||
+                    (cdrStatus && cdrStatus !== 'UNKNOWN'))
+              );
+
+              if (cdrEnded) {
+                const isBusy = cdrStatus === 'USER_BUSY';
+                const isNoAnswer =
+                  cdrStatus === 'NO_ANSWER' ||
+                  cdrStatus === 'NO_USER_RESPONSE' ||
+                  cdrStatus === 'ORIGINATOR_CANCEL' ||
+                  (cdrStatus === 'NORMAL_CLEARING' && (!cdr?.duration || cdr.duration <= 0));
+                const isNormalCompleted =
+                  cdrStatus === 'NORMAL_CLEARING' && typeof cdr?.duration === 'number' && cdr.duration > 0;
+
+                const mappedStatus = isBusy
+                  ? 'busy'
+                  : isNoAnswer
+                  ? 'no-answer'
+                  : isNormalCompleted
+                  ? 'completed'
+                  : 'failed';
+
+                console.log(
+                  `[Fonoster Ring Monitor] Resolved callId=${callId} ref=${dispatched.ref} after ${reason}:`,
+                  JSON.stringify({ cdrStatus, mappedStatus, duration: cdr?.duration, lastStatusSeen })
+                );
+
+                live.status = mappedStatus;
+                live.completedAt = new Date().toISOString();
+                if (typeof cdr?.duration === 'number' && cdr.duration > 0) {
+                  live.duration = cdr.duration;
+                }
+                persistSessionsToDisk();
+                addSessionEvent(live, {
+                  type: mappedStatus === 'failed' ? 'error' : 'call-state',
+                  title:
+                    mappedStatus === 'busy'
+                      ? 'Line Busy (Fonoster)'
+                      : mappedStatus === 'no-answer'
+                      ? 'No Answer (Fonoster)'
+                      : mappedStatus === 'completed'
+                      ? 'Call Ended on Phone (Fonoster)'
+                      : 'Fonoster Outbound Call Failed',
+                  description:
+                    mappedStatus === 'no-answer'
+                      ? `Recipient did not answer (${cdrStatus || 'NO_ANSWER'}).`
+                      : mappedStatus === 'busy'
+                      ? `Recipient line busy (${cdrStatus}).`
+                      : cdrStatus
+                      ? `Fonoster ended call ${dispatched.ref} with status ${cdrStatus}.`
+                      : `Fonoster ended call ${dispatched.ref}.`,
+                  data: { callRef: dispatched.ref, cdrStatus, lastStatusSeen, lastCauseSeen },
+                });
+                void finalizeCallRecording(live);
+                return;
+              }
+
+              if (!loggedStillRinging) {
+                loggedStillRinging = true;
+                console.warn(
+                  `[Fonoster Ring Monitor] TrackCall ${reason} while callId=${callId} ref=${dispatched.ref} is still ringing (lastStatus=${lastStatusSeen || 'none'}). Continuing to monitor CDR & WebSocket pickup instead of cutting off.`
+                );
+              }
+
+              await new Promise((resolve) => setTimeout(resolve, 1000));
+            }
+
+            // Full ring window elapsed with no answer and no stream pickup
+            const finalLive = getSessionById(callId);
+            if (
+              finalLive &&
+              ['queued', 'initiating', 'ringing'].includes(finalLive.status) &&
+              !getActiveFonosterState(callId)
+            ) {
+              finalLive.status = 'no-answer';
+              finalLive.completedAt = new Date().toISOString();
+              persistSessionsToDisk();
+              addSessionEvent(finalLive, {
+                type: 'call-state',
+                title: 'No Answer (Fonoster)',
+                description: streamErr?.details
+                  ? `No answer after full ring window (stream notice: ${streamErr.details}).`
+                  : 'Recipient did not answer before the full ring window ended.',
+                data: { callRef: dispatched.ref, lastStatusSeen, lastCauseSeen },
+              });
+              void finalizeCallRecording(finalLive);
+            }
+          };
+
           try {
             for await (const update of dispatched.statusStream) {
               const s = getSessionById(callId);
@@ -1247,150 +1565,7 @@ app.post('/api/call/initiate', async (req: Request, res: Response) => {
                     description: `Recipient answered ${s.to}. Connecting voice stream (${dispatched.streamUrl})...`,
                   });
                 }
-
-                // Fast post-answer watchdog: Fonoster TrackCall ends at ANSWER and does NOT stream hangup events.
-                // Poll Fonoster CDR (Calls.GetCall) every 650ms AND support instant on-demand checks when
-                // inbound media stalls so VoiceDrop hangs up right alongside the recipient (< 1s)!
-                void (async () => {
-                  const maxWatchMs = 10 * 60 * 1000;
-                  const fastInitialDelays = [750, 850, 950];
-                  const steadyPollMs = 650;
-                  const wsConnectTimeoutMs = 5200;
-                  let checkIndex = 0;
-                  let wakeNow: (() => void) | null = null;
-
-                  fonosterImmediateCdrCheckers.set(callId, () => {
-                    const fn = wakeNow;
-                    wakeNow = null;
-                    fn?.();
-                  });
-
-                  try {
-                    while (Date.now() - answeredAtMs < maxWatchMs) {
-                      const delay =
-                        checkIndex < fastInitialDelays.length
-                          ? fastInitialDelays[checkIndex]
-                          : steadyPollMs;
-                      checkIndex += 1;
-                      await new Promise<void>((resolve) => {
-                        const t = setTimeout(() => {
-                          wakeNow = null;
-                          resolve();
-                        }, delay);
-                        wakeNow = () => {
-                          clearTimeout(t);
-                          resolve();
-                        };
-                      });
-
-                      const live = getSessionById(callId);
-                      if (
-                        !live ||
-                        ['completed', 'failed', 'busy', 'no-answer'].includes(live.status)
-                      ) {
-                        break;
-                      }
-
-                      const activeVoice = getActiveFonosterState(callId);
-                      const cdr = await dispatched.getCallRecord(dispatched.ref);
-                      const cdrStatus = cdr?.status ? String(cdr.status).toUpperCase() : '';
-                      const cdrEnded = Boolean(
-                        cdr &&
-                          ((typeof cdr.endedAt === 'number' && cdr.endedAt > 0) ||
-                            (cdrStatus && cdrStatus !== 'UNKNOWN'))
-                      );
-
-                      if (cdrEnded) {
-                        const isNormal = cdrStatus === 'NORMAL_CLEARING';
-                        stopFonosterPlayback(callId);
-                        live.isRecipientSpeaking = false;
-                        if (Array.isArray(live.speechTranscripts)) {
-                          for (const t of live.speechTranscripts) {
-                            if (t.isPartial) t.isPartial = false;
-                          }
-                        }
-                        live.status = isNormal ? 'completed' : 'failed';
-                        live.completedAt = new Date().toISOString();
-                        if (typeof cdr?.duration === 'number' && cdr.duration > 0) {
-                          live.duration = cdr.duration;
-                        } else if (live.answeredAt) {
-                          live.duration = Math.max(
-                            1,
-                            Math.round((Date.now() - new Date(live.answeredAt).getTime()) / 1000)
-                          );
-                        }
-                        if (activeVoice) {
-                          void hangupFonosterCall(callId);
-                        }
-                        persistSessionsToDisk();
-
-                      const neverConnectedWs = !activeVoice && !live.promptsStarted;
-                      const isAisPreview = /ais-(dev|pre)-.*\.run\.app/i.test(dispatched.streamUrl);
-                      console.warn(
-                        `[Fonoster Watchdog] Call ended on Fonoster CDR callId=${callId} ref=${dispatched.ref}:`,
-                        JSON.stringify({
-                          cdrStatus,
-                          duration: cdr?.duration,
-                          endedAt: cdr?.endedAt,
-                          neverConnectedWs,
-                          streamUrl: dispatched.streamUrl,
-                        })
-                      );
-
-                      addSessionEvent(live, {
-                        type: neverConnectedWs || !isNormal ? 'error' : 'call-state',
-                        title: neverConnectedWs
-                          ? 'Call Dropped Upon Pickup (Voice Stream Unreachable)'
-                          : isNormal
-                          ? 'Call Ended on Phone (Fonoster CDR)'
-                          : `Call Terminated by Fonoster (${cdrStatus})`,
-                        description: neverConnectedWs
-                          ? isAisPreview
-                            ? `Fonoster ended call ${dispatched.ref} (${cdrStatus || 'HANGUP'}) because AI Studio preview URLs (${dispatched.streamUrl}) require Google login cookies (HTTP 302) and block Fonoster WebSockets. Test from your deployed public server (Coolify) or set FONOSTER_STREAM_URL.`
-                            : `Fonoster ended call ${dispatched.ref} (${cdrStatus || 'HANGUP'}) after pickup because AppBridge never connected to ${dispatched.streamUrl}. Verify that URL is reachable from your Fonoster server over WebSocket (valid TLS / no auth proxy / no hairpin NAT) or set FONOSTER_STREAM_URL.`
-                          : `Fonoster CDR reported ${cdrStatus || 'ENDED'} (duration: ${live.duration || 0}s). Stopped active timer and audio playback.`,
-                        data: {
-                          callRef: dispatched.ref,
-                          cdrStatus,
-                          duration: cdr?.duration,
-                          neverConnectedWs,
-                          streamUrl: dispatched.streamUrl,
-                        },
-                      });
-                      void finalizeCallRecording(live);
-                      break;
-                    }
-
-                    // If 5.2+ seconds passed after ANSWER and AppBridge still never connected to /api/fonoster/stream,
-                    // Fonoster's ~2.5s AppBridge dial timeout has already fired and dropped the call.
-                    if (
-                      !activeVoice &&
-                      !live.promptsStarted &&
-                      Date.now() - answeredAtMs >= wsConnectTimeoutMs
-                    ) {
-                      live.status = 'failed';
-                      live.completedAt = new Date().toISOString();
-                      persistSessionsToDisk();
-                      const isAisPreview = /ais-(dev|pre)-.*\.run\.app/i.test(dispatched.streamUrl);
-                      console.error(
-                        `[Fonoster Watchdog] AppBridge never connected to ${dispatched.streamUrl} within ${wsConnectTimeoutMs}ms of ANSWER for callId=${callId} ref=${dispatched.ref}`
-                      );
-                      addSessionEvent(live, {
-                        type: 'error',
-                        title: 'Fonoster Voice Stream Never Connected',
-                        description: isAisPreview
-                          ? `Phone answered, but AI Studio preview URLs (${dispatched.streamUrl}) require login cookies and block Fonoster WebSockets. Deploy to your public server (Coolify) or set FONOSTER_STREAM_URL so calls connect upon pickup.`
-                          : `Phone answered, but Fonoster AppBridge never opened WebSocket ${dispatched.streamUrl} within ${Math.round(wsConnectTimeoutMs / 1000)}s (Fonoster hangs up after ~2.5s when unreachable). Check TLS/proxy/firewall or set FONOSTER_STREAM_URL on your server.`,
-                        data: { callRef: dispatched.ref, streamUrl: dispatched.streamUrl },
-                      });
-                      void finalizeCallRecording(live);
-                      break;
-                    }
-                  }
-                  } finally {
-                    fonosterImmediateCdrCheckers.delete(callId);
-                  }
-                })();
+                startPostAnswerWatchdog(answeredAtMs);
               } else if (rawStatus === 'BUSY') {
                 receivedTerminalUpdate = true;
                 s.status = 'busy';
@@ -1417,65 +1592,58 @@ app.post('/api/call/initiate', async (req: Request, res: Response) => {
                 }
               } else if (rawStatus === 'FAILED' || rawStatus === 'ERROR') {
                 receivedTerminalUpdate = true;
-                // Note: @fonoster/sdk maps TrackCallResponse.Status.NOANSWER to "ERROR"
-                const isNoAnswer =
-                  rawStatus === 'ERROR' && (!cause || cause === 'NO_ANSWER' || cause === 'NO_USER_RESPONSE');
                 if (!['completed', 'failed', 'busy', 'no-answer'].includes(s.status)) {
-                  s.status = isNoAnswer ? 'no-answer' : 'failed';
+                  const elapsedSinceStartMs = Date.now() - new Date(s.createdAt).getTime();
+                  let resolvedCause = cause;
+                  if (!resolvedCause) {
+                    const cdr = await dispatched.getCallRecord(dispatched.ref);
+                    if (cdr?.status && String(cdr.status).toUpperCase() !== 'UNKNOWN') {
+                      resolvedCause = String(cdr.status).toUpperCase();
+                    }
+                  }
+                  const isInstantDrop = elapsedSinceStartMs < 5000;
+                  const isNoAnswer =
+                    rawStatus === 'ERROR' &&
+                    !isInstantDrop &&
+                    (!resolvedCause ||
+                      resolvedCause === 'NO_ANSWER' ||
+                      resolvedCause === 'NO_USER_RESPONSE');
+                  const isBusy = resolvedCause === 'USER_BUSY';
+                  s.status = isBusy ? 'busy' : isNoAnswer ? 'no-answer' : 'failed';
                   s.completedAt = new Date().toISOString();
                   persistSessionsToDisk();
                   addSessionEvent(s, {
-                    type: isNoAnswer ? 'call-state' : 'error',
-                    title: isNoAnswer ? 'No Answer (Fonoster)' : 'Fonoster Call Failed',
-                    description: cause
-                      ? `Fonoster reported ${rawStatus} (${cause}). Check your Fonoster trunk, route, and caller ID.`
+                    type: isNoAnswer || isBusy ? 'call-state' : 'error',
+                    title: isBusy
+                      ? 'Line Busy (Fonoster)'
+                      : isNoAnswer
+                      ? 'No Answer (Fonoster)'
+                      : isInstantDrop
+                      ? 'Fonoster SIP / Trunk Rejected Immediately'
+                      : 'Fonoster Call Failed',
+                    description: resolvedCause
+                      ? `Fonoster reported ${rawStatus} (${resolvedCause})${isInstantDrop ? ` in ${(elapsedSinceStartMs / 1000).toFixed(1)}s before phone could ring` : ''}. Check your Fonoster SIP trunk IP whitelist, egress route, Docker host IP, and Caller ID.`
                       : isNoAnswer
                       ? 'Recipient did not answer before timeout (Fonoster NOANSWER).'
+                      : isInstantDrop
+                      ? `Call failed immediately (${(elapsedSinceStartMs / 1000).toFixed(1)}s) before ringing. Check Fonoster SIP trunk IP whitelist, egress rule, Caller ID, or docker logs for routr/asterisk (Ref: ${dispatched.ref}).`
                       : 'Fonoster could not complete the call. Check your Fonoster trunk, routing, and caller ID.',
+                    data: {
+                      callRef: dispatched.ref,
+                      endpoint: resolvedDispatchEndpoint,
+                      rawStatus,
+                      cause: resolvedCause || undefined,
+                    },
                   });
                   void finalizeCallRecording(s);
                 }
               }
             }
 
-            // If TrackCall stream ended cleanly before the call ever connected and no Voice Stream is active,
-            // inspect Fonoster CDR via GetCall and mark the session failed/no-answer instead of leaving it stuck!
-            const s = getSessionById(callId);
-            if (
-              !receivedTerminalUpdate &&
-              s &&
-              ['queued', 'initiating', 'ringing'].includes(s.status) &&
-              !getActiveFonosterState(callId)
-            ) {
-              const cdr = await dispatched.getCallRecord(dispatched.ref);
-              const cdrStatus = cdr?.status ? String(cdr.status).toUpperCase() : '';
-              console.error(
-                `[Fonoster TrackCall] Stream closed before answer for callId=${callId} ref=${dispatched.ref}:`,
-                JSON.stringify({ lastStatusSeen, lastCauseSeen, cdrStatus, cdr })
-              );
-              const mappedStatus =
-                cdrStatus === 'USER_BUSY'
-                  ? 'busy'
-                  : cdrStatus === 'NO_ANSWER' || cdrStatus === 'NO_USER_RESPONSE'
-                  ? 'no-answer'
-                  : 'failed';
-              s.status = mappedStatus;
-              s.completedAt = new Date().toISOString();
-              persistSessionsToDisk();
-              addSessionEvent(s, {
-                type: mappedStatus === 'failed' ? 'error' : 'call-state',
-                title:
-                  mappedStatus === 'busy'
-                    ? 'Line Busy (Fonoster)'
-                    : mappedStatus === 'no-answer'
-                    ? 'No Answer (Fonoster)'
-                    : 'Fonoster Outbound Call Failed',
-                description: cdrStatus
-                  ? `Fonoster ended call ${dispatched.ref} with status ${cdrStatus}. Check your SIP trunk, egress route, and caller ID.`
-                  : `Fonoster TrackCall stream closed before answer (last status: ${lastStatusSeen || 'none'}). Check Fonoster apiserver/routr logs for call ${dispatched.ref}.`,
-                data: { callRef: dispatched.ref, cdrStatus, lastStatusSeen, lastCauseSeen },
-              });
-              void finalizeCallRecording(s);
+            // If TrackCall stream ended before a terminal status arrived, verify CDR and keep monitoring
+            // if the phone is still ringing instead of prematurely marking the call failed!
+            if (!receivedTerminalUpdate) {
+              await monitorRingingUntilOutcome('stream_closed');
             }
           } catch (streamErr: any) {
             console.error(
@@ -1487,21 +1655,7 @@ app.post('/api/call/initiate', async (req: Request, res: Response) => {
                 cause: streamErr?.cause ? String(streamErr.cause) : undefined,
               })
             );
-            const s = getSessionById(callId);
-            if (s && ['queued', 'initiating', 'ringing'].includes(s.status)) {
-              s.status = 'failed';
-              s.completedAt = new Date().toISOString();
-              persistSessionsToDisk();
-              addSessionEvent(s, {
-                type: 'error',
-                title: 'Fonoster Call Stream Interrupted',
-                description:
-                  streamErr?.details ||
-                  streamErr?.message ||
-                  'Fonoster call tracking stream closed unexpectedly.',
-              });
-              void finalizeCallRecording(s);
-            }
+            await monitorRingingUntilOutcome('stream_error', streamErr);
           }
         })();
 
@@ -1510,10 +1664,12 @@ app.post('/api/call/initiate', async (req: Request, res: Response) => {
           callId,
           providerCallSid: dispatched.ref,
           appRef: dispatched.appRef,
+          resolvedEndpoint: resolvedDispatchEndpoint,
+          endpointSource: dispatched.endpointSource,
           session: newSession,
           mode: 'live',
           carrier: 'fonoster',
-          message: `Live Fonoster call placed to ${formattedTo} (Ref: ${dispatched.ref})!`,
+          message: `Live Fonoster call placed to ${formattedTo} via ${resolvedDispatchEndpoint || 'Fonoster'} (Ref: ${dispatched.ref})!`,
         });
       }
     } catch (carrierErr: any) {
@@ -1615,23 +1771,51 @@ function findSession(req: Request): CallSession | undefined {
 // AMD, SPEECH TRANSCRIPTION & RECORDING HELPERS
 // -------------------------------------------------------------
 const VOICEMAIL_SPEECH_REGEX =
-  /\b(voicemail|voice\s+mail|voice\s+message|voice\s+messaging|messaging\s+system|automated\s+voice|your\s+call\s+has\s+been\s+forwarded|call\s+has\s+been\s+forwarded|forwarded\s+to|leave\s+a\s+message|leave\s+your\s+message|leave\s+me\s+a\s+message|leave\s+your\s+name|record\s+your\s+message|after\s+the\s+tone|after\s+the\s+beep|at\s+the\s+tone|at\s+the\s+beep|is\s+not\s+available|isn'?t\s+available|not\s+available|no\s+one\s+is\s+available|currently\s+unavailable|unavailable|cannot\s+take\s+your\s+call|can'?t\s+take\s+your\s+call|can'?t\s+come\s+to\s+the\s+phone|can'?t\s+answer\s+the\s+phone|unable\s+to\s+take\s+your\s+call|unable\s+to\s+answer|away\s+from\s+(?:my|the)\s+phone|missed\s+your\s+call|call\s+you\s+back|get\s+back\s+to\s+you|return\s+your\s+call|mailbox|more\s+options|finished\s+recording|you'?ve\s+reached|you\s+have\s+reached|thanks?\s+for\s+calling|thank\s+you\s+for\s+calling|subscriber\s+you\s+have\s+dialed|wireless\s+customer|mobile\s+subscriber|google\s+voice|person\s+you\s+(?:are|'re)\s+trying\s+to\s+reach|number\s+you\s+have\s+(?:dialed|reached)|please\s+state\s+your\s+name|hang\s+up\s+or\s+press|press\s+pound|re-?record|cannot\s+be\s+completed)\b/i;
+  /\b(voicemail|voice\s+mail|voice\s+message|voice\s+messaging|messaging\s+system|automated\s+voice|your\s+call\s+has\s+been\s+forwarded|call\s+has\s+been\s+forwarded|forwarded\s+to|leave\s+(?:a|your|me\s+a)?\s*(?:brief\s+|short\s+|detailed\s+)?message|leave\s+your\s+name|leave\s+your\s+number|leave\s+your\s+details|drop\s+(?:a|me\s+a)\s+(?:message|note|text)|record\s+your\s+(?:message|name)|after\s+the\s+(?:tone|beep|signal|sound)|at\s+the\s+(?:tone|beep|sound)|following\s+the\s+(?:tone|beep)|when\s+you\s+hear\s+the\s+(?:tone|beep)|is\s+not\s+available|isn'?t\s+available|not\s+available|no\s+one\s+is\s+available|currently\s+unavailable|temporarily\s+unavailable|unavailable|cannot\s+take\s+your\s+call|can'?t\s+take\s+your\s+call|can'?t\s+come\s+to\s+the\s+phone|can'?t\s+answer(?:\s+the\s+phone|\s+right\s+now)?|can'?t\s+get\s+to\s+the\s+phone|couldn'?t\s+get\s+to\s+the\s+phone|couldn'?t\s+answer|can'?t\s+pick\s+up|couldn'?t\s+pick\s+up|cannot\s+pick\s+up|unable\s+to\s+take\s+your\s+call|unable\s+to\s+answer|unable\s+to\s+come\s+to\s+the\s+phone|away\s+from\s+(?:my|the)\s+(?:phone|desk)|not\s+(?:near|at)\s+(?:my|the)\s+(?:phone|desk)|stepped\s+(?:away|out)|out\s+of\s+the\s+office|office\s+is\s+(?:currently\s+)?closed|sorry\s+i\s+missed\s+(?:you|your\s+call)|sorry\s+we\s+missed\s+(?:you|your\s+call)|missed\s+your\s+call|busy\s+(?:right\s+now|at\s+the\s+moment)|on\s+(?:another|the\s+other)\s+(?:line|call)|call\s+you\s+(?:right\s+)?back|get\s+(?:right\s+)?back\s+(?:to|with)\s+you|return\s+your\s+call|hit\s+you\s+back|shoot\s+me\s+a\s+text|send\s+(?:me\s+)?a\s+text|text\s+me\s+instead|just\s+text\s+me|leave\s+me\s+a\s+text|try\s+(?:me\s+back|me\s+again|again\s+later|your\s+call\s+again)|call\s+back\s+later|mailbox(?:\s+is\s+full)?|has\s+not\s+been\s+set\s+up|not\s+been\s+set\s+up|cannot\s+accept\s+(?:any\s+)?messages|more\s+options|finished\s+recording|you'?ve\s+reached|you\s+have\s+reached|you\s+reached|you(?:'ve|\s+have)?\s+got\s+(?:the\s+)?(?:voicemail|mailbox|phone|desk|office|line|number)|thanks?\s+for\s+calling|thank\s+you\s+for\s+calling|subscriber\s+you\s+have\s+dialed|wireless\s+customer|mobile\s+subscriber|google\s+voice|person\s+you\s+(?:are|'re)\s+(?:trying\s+to\s+reach|calling)|number\s+you\s+(?:have\s+)?(?:dialed|reached)|hang\s+up\s+(?:or\s+press|and\s+try\s+again)|press\s+pound|re-?record|cannot\s+be\s+completed|no\s+longer\s+in\s+service|not\s+in\s+service|all\s+circuits\s+are\s+busy|switched\s+off|out\s+of\s+coverage|buz[oó]n\s+de\s+voz|deje\s+su\s+mensaje|despu[eé]s\s+del\s+tono|no\s+est[aá]\s+disponible|messagerie\s+vocale|laissez\s+un\s+message|apr[eè]s\s+le\s+bip)\b/i;
+
+// Detects AI Call Screeners (Google Call Screen, Apple Live Voicemail/Siri, Samsung Bixby),
+// spam-blocker bots (Robokiller, YouMail, Hiya, Nomorobo, Call Control), and auto-attendant IVRs
+// that sound conversational / human-like to fool basic carrier AMD!
+const CALL_SCREENER_BOT_REGEX =
+  /\b(google\s+assistant|screening\s+service|screening\s+(?:this|your)\s+call|screen\s+this\s+call|call\s+screen(?:er|ing)?|call\s+guardian|call\s+control|call\s+filter|call\s+blocker|spam\s+blocker|robokiller|youmail|nomorobo|bixby|siri|live\s+voicemail|automated\s+(?:assistant|screening|attendant|system|receptionist|service)|virtual\s+assistant|digital\s+assistant|ai\s+assistant|smart\s+assistant|auto\s+attendant|get\s+a\s+transcript|getting\s+a\s+transcript|live\s+transcript|transcribing\s+this\s+call|pass\s+(?:it|that|your\s+message)\s+along|let\s+them\s+know|see\s+if\s+(?:they'?re|they\s+are|he'?s|she'?s|i\s+can\s+connect)|check\s+if\s+(?:they'?re|they\s+are|he'?s|she'?s)|(?:go\s+ahead\s+and\s+)?(?:say|state)\s+(?:why\s+you(?:'re|\s+are)\s+calling|your\s+name)|please\s+state\s+your\s+name|tell\s+me\s+(?:your\s+name|who(?:'s|\s+is)\s+calling\s+and\s+why)|name\s+and\s+(?:the\s+)?reason|reason\s+for\s+(?:calling|your\s+call)|what\s+(?:this|your)\s+call\s+is\s+(?:regarding|about)|who(?:'s|\s+is)\s+calling\s+and\s+why|just\s+kidding|fooled\s+you|tricked\s+you|prove\s+you(?:'re|\s+are)\s+(?:not\s+a\s+robot|human)|not\s+a\s+robot|to\s+(?:connect|complete)\s+your\s+call|to\s+be\s+connected|press\s+(?:1|one|2|two|3|three|star|pound|zero)\s+(?:to|for)|for\s+(?:english|spanish)\s+press|if\s+you\s+know\s+your\s+party|dial\s+the\s+extension|menu\s+options|listen\s+carefully|your\s+call\s+is\s+important|next\s+available\s+(?:representative|agent)|thank\s+you\s+for\s+holding|please\s+hold\s+while\s+we|recorded\s+for\s+quality|training\s+purposes)\b/i;
+
+// Spoken number-word detector for carrier default voicemails transcribed as words ("eight four seven three five zero...")
+const SPOKEN_DIGIT_WORD_REGEX =
+  /\b(zero|oh|one|two|three|four|five|six|seven|eight|nine|\d)\b/gi;
+
+// Real live humans interrupting with interactive questions (prevents false positives on cumulative word-count rule)
+const LIVE_HUMAN_INTERACTIVE_REGEX =
+  /\b(who\s+are\s+you|what\s+company|what\s+did\s+you\s+say|can\s+you\s+repeat|repeat\s+that|wait\s+a\s+(?:minute|second|sec)|hold\s+on|don'?t\s+hang\s+up|let\s+me\s+(?:grab|get|find|check)|which\s+code|what\s+code|where\s+do\s+i\s+enter)\b/i;
+
+// Bot / voicemail short follow-ups that MUST NEVER trigger a false "human picked up after voicemail" reversal
+const BOT_FOLLOWUP_REJECTION_REGEX =
+  /\b(still\s+there|are\s+you\s+(?:still\s+)?there|goodbye|good\s+bye|bye|thanks|thank\s+you|please\s+hold|one\s+moment|just\s+kidding|sorry|press\s+(?:1|one|2|two|pound|star)|go\s+ahead\s+and\s+(?:say|state|leave)|after\s+the|at\s+the|tone|beep|message|voicemail|mailbox|unavailable)\b/i;
 
 const HUMAN_PICKUP_SPEECH_REGEX =
-  /^(hello|hi|hey|yes|yeah|yep|yo|speaking|who is this|who's this|who is calling|who's calling|i'm here|i am here|i got it|go ahead|talk to me|can you hear me|hold on|one second|good morning|good afternoon|good evening|what's up)\b/i;
+  /^(hello|hi\s+hello|hey\s+hello|yes\s+hello|yeah\s+hello|speaking|this\s+is\s+\w+\s+speaking|who\s+is\s+this|who'?s\s+this|who\s+is\s+calling|who'?s\s+calling|i'?m\s+here|i\s+am\s+here|i\s+got\s+it|can\s+you\s+hear\s+me|hold\s+on|wait\s+a\s+second|yes\s+who\s+is\s+this)\b/i;
+
+function countSpokenOrNumericDigits(text: string): number {
+  const numericDigits = text.replace(/[^0-9]/g, '').length;
+  const wordMatches = text.match(SPOKEN_DIGIT_WORD_REGEX);
+  const wordDigits = wordMatches ? wordMatches.length : 0;
+  return Math.max(numericDigits, wordDigits);
+}
 
 function isVoicemailGreetingSpeech(text: string): boolean {
   const cleaned = text.trim();
   if (!cleaned) return false;
-  if (VOICEMAIL_SPEECH_REGEX.test(cleaned)) return true;
+  if (VOICEMAIL_SPEECH_REGEX.test(cleaned) || CALL_SCREENER_BOT_REGEX.test(cleaned)) return true;
+  if (countSpokenOrNumericDigits(cleaned) >= 7) return true;
   const wordCount = cleaned.split(/\s+/).filter(Boolean).length;
-  // Voicemail greetings are long recorded announcements; live human pickup greetings are short (1-9 words)
-  return wordCount >= 11;
+  // Voicemail/bot greetings are long recorded announcements; live human pickup greetings are short (1-9 words)
+  return wordCount >= 11 && !LIVE_HUMAN_INTERACTIVE_REGEX.test(cleaned);
 }
 
 /**
- * Instant zero-key voicemail classifier evaluated on EVERY live streaming partial AND final transcript.
- * Catches carrier & personal voicemails within ~350–700ms while guaranteeing zero false positives on live humans.
+ * Instant zero-key voicemail & human-like call-screener bot classifier evaluated on EVERY live streaming
+ * partial AND final transcript (both before AND after prompts start).
+ * Catches carrier voicemails, casual human-sounding voicemails, Google/Apple/Bixby AI call screeners,
+ * Robokiller/YouMail bots, spoken-word number readouts, and multi-sentence bot monologues.
  */
 function detectInstantVoicemailSpeech(
   session: CallSession,
@@ -1641,28 +1825,58 @@ function detectInstantVoicemailSpeech(
   const cleaned = text.trim();
   if (!cleaned) return null;
   if (session.answeredBy === 'voicemail' || session.humanPickedUpAfterVoicemail) return null;
-  // Answering machines never press DTMF keys
+  // Answering machines and call-screener bots never enter valid DTMF keypad inputs
   if (session.capturedDigits || session.pendingDigits || session.lastInvalidDigits) return null;
 
-  // 1. Explicit voicemail phrase (triggers IMMEDIATELY even on 2–4 word live partials!)
-  if (VOICEMAIL_SPEECH_REGEX.test(cleaned)) {
-    return 'fonoster_speech_voicemail';
+  // Combine the last 3 utterances so phrases split across pauses (e.g. "This is the Google" + "Assistant screening") still match!
+  const recentTexts = (session.speechTranscripts || [])
+    .slice(-3)
+    .map((t) => (t?.text || '').trim())
+    .filter(Boolean);
+  const combinedRecent =
+    recentTexts.length > 0 && recentTexts[recentTexts.length - 1] === cleaned
+      ? recentTexts.join(' ')
+      : [...recentTexts.slice(-2), cleaned].join(' ');
+
+  // 1A. AI Call Screener / Human-like Bot / Spam Blocker / IVR (triggers IMMEDIATELY even on 2–4 word partials!)
+  if (CALL_SCREENER_BOT_REGEX.test(cleaned) || CALL_SCREENER_BOT_REGEX.test(combinedRecent)) {
+    return 'call_screener_bot';
+  }
+
+  // 1B. Classic & Casual Personal Voicemail phrase (triggers IMMEDIATELY even on 2–4 word live partials!)
+  if (VOICEMAIL_SPEECH_REGEX.test(cleaned) || VOICEMAIL_SPEECH_REGEX.test(combinedRecent)) {
+    return session.carrier === 'fonoster' ? 'fonoster_speech_voicemail' : 'voicemail_greeting_speech';
   }
 
   const answeredAgeMs = session.answeredAt
     ? Date.now() - new Date(session.answeredAt).getTime()
     : 0;
 
-  // 2. Default carrier digit-readout voicemail (e.g. "5 5 5 1 2 3 4 5 6 7 is not available...")
-  const digitMatches = cleaned.replace(/[^0-9]/g, '');
-  if (digitMatches.length >= 7 && answeredAgeMs <= 12_000 && !session.promptsStarted) {
-    return 'fonoster_speech_number_greeting';
+  // 2. Carrier digit-readout voicemail (both numeric "555-123-4567" AND spoken words "five five five one two three four")
+  if (
+    answeredAgeMs <= 16_000 &&
+    (countSpokenOrNumericDigits(cleaned) >= 6 || countSpokenOrNumericDigits(combinedRecent) >= 7)
+  ) {
+    return session.carrier === 'fonoster' ? 'fonoster_speech_number_greeting' : 'speech_number_greeting';
   }
 
-  // 3. Long uninterrupted opening monologue (>= 10 words right at pickup before or just after greeting)
+  // 3. Long opening monologue (single turn >= 10 words within first 18s, excluding interactive live-human questions)
   const wordCount = cleaned.split(/\s+/).filter(Boolean).length;
-  if (wordCount >= 10 && (!session.promptsStarted || answeredAgeMs <= 7500)) {
-    return 'fonoster_speech_long_greeting';
+  const isInteractiveHuman =
+    LIVE_HUMAN_INTERACTIVE_REGEX.test(cleaned) || LIVE_HUMAN_INTERACTIVE_REGEX.test(combinedRecent);
+  if (wordCount >= 10 && (!session.promptsStarted || answeredAgeMs <= 18_000) && !isInteractiveHuman) {
+    return session.carrier === 'fonoster' ? 'fonoster_speech_long_greeting' : 'speech_long_greeting';
+  }
+
+  // 4. Multi-sentence cumulative opening bot monologue (catches fake-human 2-part voicemails like
+  //    "Hey, it's Mike." -> "I'm stepped out right now, drop me a note and I'll hit you back.")
+  if (answeredAgeMs <= 18_000 && !isInteractiveHuman) {
+    const openingWords = combinedRecent.split(/\s+/).filter(Boolean).length;
+    const hasSubstantialClause =
+      wordCount >= 6 || recentTexts.some((t) => t.split(/\s+/).filter(Boolean).length >= 6);
+    if (openingWords >= 15 && hasSubstantialClause) {
+      return session.carrier === 'fonoster' ? 'fonoster_speech_bot_monologue' : 'speech_bot_monologue';
+    }
   }
 
   return null;
@@ -1673,12 +1887,12 @@ function checkHumanPickupOnVoicemail(
   speechText?: string,
   rawDigits?: string
 ): boolean {
-  // 1. Answering machines never press DTMF keys on the handset
+  // 1. Answering machines and bots never press DTMF keys on the handset
   if (rawDigits && rawDigits.length > 0) {
     return true;
   }
 
-  // 2. Spoken human pickup phrase after voicemail answered
+  // 2. Spoken live-human pickup phrase AFTER voicemail/bot answered (strict guard against false reversals!)
   if (typeof speechText === 'string' && speechText.trim()) {
     const cleaned = speechText.trim();
     if (isVoicemailGreetingSpeech(cleaned)) {
@@ -1686,18 +1900,24 @@ function checkHumanPickupOnVoicemail(
       return false;
     }
 
+    // Never flip back to human on bot closing lines ("Still there?", "Thank you", "Goodbye", "Please hold", etc.)
+    if (BOT_FOLLOWUP_REJECTION_REGEX.test(cleaned)) {
+      return false;
+    }
+
     const words = cleaned.split(/\s+/).filter(Boolean);
-    if (words.length >= 1 && words.length <= 9) {
+    if (words.length >= 1 && words.length <= 7) {
       const vmDetectedMs = session.voicemailDetectedAt
         ? Date.now() - new Date(session.voicemailDetectedAt).getTime()
         : 9999;
 
-      // Avoid false-triggering on a 2-word opener of a voicemail greeting right at voicemail start
-      if (!session.voicemailGreetingComplete && vmDetectedMs < 2600) {
+      // Require >= 3.5s elapsed since voicemail detection so mid-greeting pauses never false-trigger
+      if (vmDetectedMs < 3500) {
         return false;
       }
 
-      if (HUMAN_PICKUP_SPEECH_REGEX.test(cleaned) || session.voicemailGreetingComplete) {
+      // MUST match an explicit live-human pickup phrase (never auto-flip solely because voicemailGreetingComplete is true!)
+      if (HUMAN_PICKUP_SPEECH_REGEX.test(cleaned)) {
         return true;
       }
     }
@@ -1975,10 +2195,15 @@ async function applyAmdResult(
 
   if (prev !== answeredBy) {
     if (answeredBy === 'voicemail') {
+      const isBotScreener = /screener|bot|talkover/i.test(rawLabel);
       addSessionEvent(session, {
         type: 'amd',
-        title: 'Voicemail Machine Answered — Spoken Prompts Held Silent',
-        description: `Voicemail detected (${rawLabel}). Greetings are muted for voicemail; silently listening for live human pickup & recording.`,
+        title: isBotScreener
+          ? 'Automated Bot / Call Screener Detected — Spoken Prompts Muted'
+          : 'Voicemail Machine Answered — Spoken Prompts Held Silent',
+        description: isBotScreener
+          ? `Human-like bot or call screener detected (${rawLabel}). Stopped voice prompts immediately${session.autoHangupOnVoicemail ? ' and hanging up call.' : '; holding silent while recording.'}`
+          : `Voicemail detected (${rawLabel}). Greetings are muted for voicemail; silently listening for live human pickup & recording.`,
         data: { answeredBy, rawLabel },
       });
 
@@ -1989,8 +2214,8 @@ async function applyAmdResult(
         session.completedAt = new Date().toISOString();
         addSessionEvent(session, {
           type: 'call-state',
-          title: 'Auto-Ended Call: Voicemail Answered',
-          description: 'Auto-hangup on voicemail is enabled. Terminated outbound call automatically.',
+          title: isBotScreener ? 'Auto-Ended Call: Automated Bot Answered' : 'Auto-Ended Call: Voicemail Answered',
+          description: 'Auto-hangup on voicemail/bot is enabled. Terminated outbound call automatically.',
         });
         await terminateCarrierCall(session);
         void finalizeCallRecording(session);
@@ -2114,10 +2339,15 @@ function appendSpeechTranscript(
     });
   }
 
+  // Evaluate voicemail / human-like bot detection on EVERY transcript across ALL carriers
+  // (even AFTER promptsStarted so human-like bots that slip past initial AMD are caught & cut off immediately!)
   if (!isPartial && isVoicemailGreetingSpeech(cleaned)) {
     session.voicemailGreetingComplete = true;
-    if (!session.promptsStarted && !session.humanPickedUpAfterVoicemail && session.answeredBy !== 'voicemail') {
-      void applyAmdResult(session, 'voicemail', 'voicemail_greeting_speech');
+  }
+  if (!session.humanPickedUpAfterVoicemail && session.answeredBy !== 'voicemail') {
+    const vmReason = detectInstantVoicemailSpeech(session, cleaned, !isPartial);
+    if (vmReason) {
+      void applyAmdResult(session, 'voicemail', vmReason);
     }
   }
 }
@@ -2535,7 +2765,8 @@ async function finalizeCallRecording(
             try {
               const rec = await fetchFonosterRecording(
                 { projectId, accessKeyId, accessKeySecret, endpoint },
-                providerSid
+                providerSid,
+                session.publicBaseUrl
               );
               if (rec?.buffer && rec.buffer.byteLength > 128) {
                 const rawExt = rec.contentType.includes('wav')
@@ -4747,7 +4978,40 @@ app.delete('/api/prompts', (req: Request, res: Response) => {
   res.json({ success: true });
 });
 
-// Verify Fonoster Cloud credentials and auto-sync Stream Voice App (strictly device-scoped, never persisted globally)
+// Auto-discover reachable self-hosted Fonoster endpoints on the hosting server (strictly device-scoped, zero secrets returned)
+app.get('/api/fonoster/discover', async (req: Request, res: Response) => {
+  const deviceId = getRequestDeviceId(req);
+  if (!deviceId) {
+    return res.status(400).json({ error: 'Missing device session identifier.' });
+  }
+  // Clear any previously cached endpoints for this device so Auto-Detect always scans fresh
+  for (const key of Array.from(deviceVerifiedFonosterEndpoints.keys())) {
+    if (key.startsWith(`${deviceId}:`)) {
+      deviceVerifiedFonosterEndpoints.delete(key);
+    }
+  }
+  try {
+    const queryOrigin = typeof req.query.origin === 'string' ? req.query.origin.trim() : undefined;
+    const appBaseUrl = getPublicBaseUrl(req, queryOrigin);
+    const discovery = await discoverFonosterEndpoints(appBaseUrl);
+    res.json({
+      ok: true,
+      detectedEndpoints: discovery.detectedEndpoints,
+      recommendedEndpoint: discovery.detectedEndpoints[0] || null,
+      ports: discovery.ports,
+    });
+  } catch (err: any) {
+    console.error('Fonoster discover error:', err);
+    res.status(500).json({
+      ok: false,
+      detectedEndpoints: [],
+      recommendedEndpoint: null,
+      error: err?.message || 'Failed to scan for self-hosted Fonoster servers.',
+    });
+  }
+});
+
+// Verify Fonoster credentials and auto-sync Stream Voice App (strictly device-scoped, never persisted globally)
 app.post('/api/fonoster/verify', async (req: Request, res: Response) => {
   const deviceId = getRequestDeviceId(req);
   if (!deviceId) {
@@ -4757,10 +5021,15 @@ app.post('/api/fonoster/verify', async (req: Request, res: Response) => {
   const cleanProjectId = String(projectId || '').trim();
   const cleanAccessKeyId = String(accessKeyId || '').trim();
   const cleanAccessKeySecret = String(accessKeySecret || '').trim();
+  const cleanEndpoint = endpoint ? String(endpoint).trim() : undefined;
   if (!cleanProjectId || !cleanAccessKeyId || !cleanAccessKeySecret) {
     return res.status(400).json({
       error: 'Workspace Access Key ID, API Key Access Key ID, and API Key Secret are required.',
     });
+  }
+  const deviceEndpointKey = `${deviceId}:${cleanProjectId}:${cleanAccessKeyId}`;
+  if (!cleanEndpoint) {
+    deviceVerifiedFonosterEndpoints.delete(deviceEndpointKey);
   }
   try {
     const appBaseUrl = getPublicBaseUrl(req);
@@ -4770,11 +5039,21 @@ app.post('/api/fonoster/verify', async (req: Request, res: Response) => {
         accessKeyId: cleanAccessKeyId,
         accessKeySecret: cleanAccessKeySecret,
         appRef: appRef ? String(appRef).trim() : undefined,
-        endpoint: endpoint ? String(endpoint).trim() : undefined,
+        endpoint: cleanEndpoint,
       },
       appBaseUrl,
       Boolean(syncApp)
     );
+
+    if (result.endpoint) {
+      deviceVerifiedFonosterEndpoints.set(deviceEndpointKey, {
+        endpoint: result.endpoint,
+        appRef: result.syncedAppRef,
+        source: result.endpointSource || 'auto-detected',
+        updatedAt: Date.now(),
+      });
+    }
+
     res.json(result);
   } catch (err: any) {
     console.error('Fonoster verify error:', err);
@@ -4843,8 +5122,8 @@ function startServer() {
           .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())[0];
         if (byNumber) return byNumber;
       }
-      // Last-resort fallback: attach to the single most recent unattached active Fonoster call (within 90s)
-      const cutoff = Date.now() - 90_000;
+      // Last-resort fallback: attach to the single most recent unattached active Fonoster call (within 180s)
+      const cutoff = Date.now() - 180_000;
       return Array.from(sessions.values())
         .filter(
           (s) =>
@@ -4920,16 +5199,19 @@ function startServer() {
       confidence?: number,
       meta?: { utteranceId?: string; isFinal?: boolean }
     ) => {
-      const ctx =
-        session.answeredBy === 'voicemail'
-          ? 'Voicemail'
-          : session.status === 'awaiting-operator'
-          ? 'On Hold'
-          : 'Live Call';
+      const wasVoicemail = session.answeredBy === 'voicemail';
+      const ctx = wasVoicemail
+        ? 'Voicemail'
+        : session.status === 'awaiting-operator'
+        ? 'On Hold'
+        : 'Live Call';
       appendSpeechTranscript(session, text, confidence, ctx, meta);
 
-      // Layer 1: Instant voicemail detection on BOTH live streaming partials AND final transcripts!
-      if (session.answeredBy !== 'voicemail') {
+      // Layer 1: Instant voicemail / human-like bot detection on BOTH live streaming partials AND final transcripts!
+      if (!wasVoicemail) {
+        if (session.answeredBy === 'voicemail') {
+          return false;
+        }
         const vmReason = detectInstantVoicemailSpeech(session, text, meta?.isFinal !== false);
         if (vmReason) {
           await applyAmdResult(session, 'voicemail', vmReason);
