@@ -38,7 +38,13 @@ export class LiveAudioMonitor {
   private micOpening = false;
   private wantMicAfterOpen = false;
   private micResamplePos = 0;
+  private micPrevSample = 0;
+  private micLpState = 0;
+  private micLastLevelEmitAt = 0;
   private micPending16k: number[] = [];
+  private lastPlaySample = 0;
+  private playPrevSample = 0;
+  private playFracPos = 0;
   private callbacks: LiveAudioMonitorCallbacks;
 
   constructor(callbacks: LiveAudioMonitorCallbacks = {}) {
@@ -65,11 +71,11 @@ export class LiveAudioMonitor {
       const AudioCtxCtor =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      this.playCtx = new AudioCtxCtor({ latencyHint: 'interactive' });
+      this.playCtx = new AudioCtxCtor();
       if (this.playCtx.state === 'suspended') {
         void this.playCtx.resume().catch(() => {});
       }
-      this.nextPlayTime = this.playCtx.currentTime + 0.025;
+      this.nextPlayTime = this.playCtx.currentTime + 0.11;
       return this.playCtx;
     } catch {
       return null;
@@ -174,7 +180,7 @@ export class LiveAudioMonitor {
     if (enabled) {
       this.ensurePlayContext();
       if (this.playCtx) {
-        this.nextPlayTime = this.playCtx.currentTime + 0.025;
+        this.nextPlayTime = this.playCtx.currentTime + 0.11;
       }
     }
     this.emitStatus();
@@ -223,19 +229,25 @@ export class LiveAudioMonitor {
       const AudioCtxCtor =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      const micCtx = new AudioCtxCtor({ latencyHint: 'interactive' });
+      const micCtx = new AudioCtxCtor();
       if (micCtx.state === 'suspended') {
         await micCtx.resume().catch(() => {});
       }
 
       const source = micCtx.createMediaStreamSource(stream);
-      const processor = micCtx.createScriptProcessor(512, 1, 1);
+      // 2048 samples (~42.6ms @ 48kHz) prevents React/GC main-thread hiccups from starving mic audio
+      const processor = micCtx.createScriptProcessor(2048, 1, 1);
       const muteGain = micCtx.createGain();
       muteGain.gain.value = 0; // Keep graph alive without echoing your own mic into your speakers!
 
       const inputRate = micCtx.sampleRate || 48000;
       const ratio = inputRate / DEFAULT_SAMPLE_RATE;
+      const lpCutoffHz = 6200;
+      const lpAlpha = Math.min(1, (2 * Math.PI * lpCutoffHz) / (inputRate + 2 * Math.PI * lpCutoffHz));
       this.micResamplePos = 0;
+      this.micPrevSample = 0;
+      this.micLpState = 0;
+      this.micLastLevelEmitAt = 0;
       this.micPending16k = [];
 
       processor.onaudioprocess = (ev) => {
@@ -245,29 +257,43 @@ export class LiveAudioMonitor {
         const input = ev.inputBuffer.getChannelData(0);
         if (!input || input.length === 0) return;
 
-        // Compute smooth RMS meter for live UI feedback
-        let sumSq = 0;
-        for (let i = 0; i < input.length; i++) {
-          sumSq += input[i] * input[i];
-        }
-        const rms = Math.sqrt(sumSq / input.length);
-        this.callbacks.onMicLevel?.(Math.min(1, rms * 4.5));
-
-        // Downsample browser mic cleanly to 16kHz with simple box anti-aliasing
-        let pos = this.micResamplePos;
-        while (pos < input.length) {
-          const start = Math.floor(pos);
-          const end = Math.min(input.length, Math.max(start + 1, Math.floor(pos + ratio)));
-          let acc = 0;
-          for (let j = start; j < end; j++) {
-            acc += input[j];
+        // Throttle RMS UI meter updates to ~15Hz so React re-renders never choke the audio thread
+        const nowMs = performance.now();
+        if (nowMs - this.micLastLevelEmitAt >= 65) {
+          this.micLastLevelEmitAt = nowMs;
+          let sumSq = 0;
+          for (let i = 0; i < input.length; i += 4) {
+            sumSq += input[i] * input[i];
           }
-          const avg = acc / (end - start);
-          const clamped = Math.max(-1, Math.min(1, avg));
-          this.micPending16k.push(Math.round(clamped * 32767));
+          const sampledCount = Math.max(1, Math.ceil(input.length / 4));
+          const rms = Math.sqrt(sumSq / sampledCount);
+          this.callbacks.onMicLevel?.(Math.min(1, rms * 4.5));
+        }
+
+        // Smooth continuous anti-aliasing low-pass (~6.2kHz) before downsampling
+        const filtered = new Float32Array(input.length);
+        let lp = this.micLpState;
+        for (let i = 0; i < input.length; i++) {
+          lp += lpAlpha * (input[i] - lp);
+          filtered[i] = lp;
+        }
+        this.micLpState = lp;
+
+        // Carry previous boundary sample across callbacks for click-free linear interpolation
+        let pos = this.micResamplePos;
+        while (pos < filtered.length) {
+          const idx = Math.floor(pos);
+          const frac = pos - idx;
+          const s0 = idx === 0 ? this.micPrevSample : filtered[idx - 1];
+          const s1 = filtered[idx];
+          const interp = s0 + (s1 - s0) * frac;
+          // Gentle soft-limiter prevents harsh digital clipping cracks on loud syllables
+          const soft = Math.tanh(interp * 1.15);
+          this.micPending16k.push(Math.max(-32768, Math.min(32767, Math.round(soft * 32767))));
           pos += ratio;
         }
-        this.micResamplePos = pos - input.length;
+        this.micResamplePos = pos - filtered.length;
+        this.micPrevSample = filtered[filtered.length - 1];
 
         // Emit exact 20ms (320-sample / 640-byte) binary PCM16 frames
         while (this.micPending16k.length >= MIC_FRAME_SAMPLES_16K) {
@@ -276,7 +302,7 @@ export class LiveAudioMonitor {
           for (let k = 0; k < MIC_FRAME_SAMPLES_16K; k++) {
             int16[k] = frameSamples[k];
           }
-          if (this.ws.bufferedAmount < 6400) {
+          if (this.ws.bufferedAmount < 24000) {
             this.ws.send(int16.buffer);
           }
         }
@@ -358,6 +384,8 @@ export class LiveAudioMonitor {
     this.micStream = null;
     this.micPending16k = [];
     this.micResamplePos = 0;
+    this.micPrevSample = 0;
+    this.micLpState = 0;
   }
 
   private playPcm16Buffer(raw: ArrayBuffer): void {
@@ -369,17 +397,58 @@ export class LiveAudioMonitor {
     const int16 = new Int16Array(raw, 0, Math.floor(raw.byteLength / 2));
     if (int16.length === 0) return;
 
-    const audioBuffer = this.playCtx.createBuffer(1, int16.length, this.sampleRate);
-    const channelData = audioBuffer.getChannelData(0);
-    for (let i = 0; i < int16.length; i++) {
-      channelData[i] = int16[i] / 32768;
+    // Continuously resample incoming 16kHz audio to the hardware native rate (44.1kHz/48kHz)
+    // carrying boundary state across every packet so browser resamplers never tick every 20ms
+    const dstRate = this.playCtx.sampleRate || this.sampleRate;
+    const srcRate = this.sampleRate || DEFAULT_SAMPLE_RATE;
+    let channelData: Float32Array;
+    let audioBuffer: AudioBuffer;
+
+    if (dstRate === srcRate) {
+      audioBuffer = this.playCtx.createBuffer(1, int16.length, dstRate);
+      channelData = audioBuffer.getChannelData(0);
+      for (let i = 0; i < int16.length; i++) {
+        channelData[i] = int16[i] / 32768;
+      }
+      this.playPrevSample = channelData[channelData.length - 1];
+      this.playFracPos = 0;
+    } else {
+      const step = srcRate / dstRate;
+      const outSamples: number[] = [];
+      let pos = this.playFracPos;
+      while (pos < int16.length) {
+        const idx = Math.floor(pos);
+        const frac = pos - idx;
+        const s0 = idx === 0 ? this.playPrevSample : int16[idx - 1] / 32768;
+        const s1 = int16[idx] / 32768;
+        outSamples.push(s0 + (s1 - s0) * frac);
+        pos += step;
+      }
+      this.playFracPos = pos - int16.length;
+      this.playPrevSample = int16[int16.length - 1] / 32768;
+      if (outSamples.length === 0) return;
+
+      audioBuffer = this.playCtx.createBuffer(1, outSamples.length, dstRate);
+      channelData = audioBuffer.getChannelData(0);
+      channelData.set(outSamples);
     }
 
     const now = this.playCtx.currentTime;
-    // Ultra-low-latency live window: keep playback tightly locked within 25ms..90ms of real time
-    if (this.nextPlayTime < now + 0.004 || this.nextPlayTime > now + 0.09) {
-      this.nextPlayTime = now + 0.025;
+    // Smooth live jitter cushion: 110ms target, absorbs real internet/proxy jitter (15ms..360ms) with zero crackling
+    const wasOverflow = this.nextPlayTime > now + 0.36;
+    const needsResync = this.nextPlayTime < now + 0.015 || wasOverflow;
+    if (needsResync) {
+      this.nextPlayTime = now + 0.11;
+      // Apply a tiny 3ms cosine fade-in from the previous sample to completely eliminate gap/resync clicks
+      const fadeSamples = Math.min(Math.round(dstRate * 0.003), channelData.length);
+      const startLevel = wasOverflow ? this.lastPlaySample : 0;
+      for (let i = 0; i < fadeSamples; i++) {
+        const t = (i + 1) / fadeSamples;
+        const w = 0.5 - 0.5 * Math.cos(Math.PI * t);
+        channelData[i] = startLevel * (1 - w) + channelData[i] * w;
+      }
     }
+    this.lastPlaySample = channelData[channelData.length - 1];
 
     const source = this.playCtx.createBufferSource();
     source.buffer = audioBuffer;
@@ -410,6 +479,9 @@ export class LiveAudioMonitor {
       void ctx.close().catch(() => {});
     }
     this.nextPlayTime = 0;
+    this.lastPlaySample = 0;
+    this.playPrevSample = 0;
+    this.playFracPos = 0;
     this.callId = '';
     this.emitStatus();
   }

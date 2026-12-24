@@ -106,6 +106,9 @@ export interface FonosterSessionState {
   dtmfSeen?: boolean;
   liveMicActive?: boolean;
   liveMicRemainder?: Buffer;
+  liveMicPcmRemainder?: Buffer;
+  liveMicQueue?: Buffer[];
+  liveMicPacerTimer?: ReturnType<typeof setInterval>;
   holdMusicActive?: boolean;
   holdMusicEpoch?: number;
   amdFallbackTimer?: ReturnType<typeof setTimeout>;
@@ -1684,7 +1687,7 @@ export function muteFonosterForVoicemail(callId: string): void {
   state.amdResolved = true;
   state.greetStarted = false;
   state.liveMicActive = false;
-  state.liveMicRemainder = undefined;
+  clearLiveMicPacer(state);
   stopFonosterPlayback(callId);
 }
 
@@ -1707,6 +1710,16 @@ function linearToMuLaw(sample: number): number {
   return (~(sign | (exponent << 4) | mantissa)) & 0xff;
 }
 
+function clearLiveMicPacer(state: FonosterSessionState): void {
+  if (state.liveMicPacerTimer) {
+    clearInterval(state.liveMicPacerTimer);
+    state.liveMicPacerTimer = undefined;
+  }
+  state.liveMicQueue = undefined;
+  state.liveMicRemainder = undefined;
+  state.liveMicPcmRemainder = undefined;
+}
+
 /**
  * Enables or disables real-time 2-way operator microphone injection on a live call.
  * When enabled, stops any active automated TTS prompt and clears AMD timers so the operator's
@@ -1716,7 +1729,7 @@ export function setFonosterLiveMicActive(callId: string, active: boolean): boole
   const state = activeFonosterCalls.get(callId);
   if (!state || state.transport.ended) return false;
   state.liveMicActive = active;
-  state.liveMicRemainder = undefined;
+  clearLiveMicPacer(state);
   if (active) {
     clearFonosterAmdTimers(state);
     state.amdResolved = true;
@@ -1728,7 +1741,8 @@ export function setFonosterLiveMicActive(callId: string, active: boolean): boole
 
 /**
  * Encodes 16kHz mono PCM16 frames from the operator's browser microphone into the call's
- * negotiated telephony format (8kHz u-law or PCM16) and sends exact 20ms frames live.
+ * negotiated telephony format (8kHz u-law or PCM16) and drains exact 20ms frames steadily
+ * without dumping bursts into the carrier jitter buffer.
  */
 export function injectOperatorAudioFrame(callId: string, pcm16kBuffer: Buffer): boolean {
   const state = activeFonosterCalls.get(callId);
@@ -1738,27 +1752,40 @@ export function injectOperatorAudioFrame(callId: string, pcm16kBuffer: Buffer): 
 
   const codec = state.transport.codec;
   const targetRate = codec === 'pcmu' ? 8000 : state.transport.sampleRate || 8000;
-  const inSampleCount = Math.floor(pcm16kBuffer.length / 2);
-  if (inSampleCount <= 0) return false;
+
+  // Carry leftover bytes/odd samples across packets so 16kHz->8kHz never drops a sample
+  const rawCombined =
+    state.liveMicPcmRemainder && state.liveMicPcmRemainder.length > 0
+      ? Buffer.concat([state.liveMicPcmRemainder, pcm16kBuffer])
+      : pcm16kBuffer;
+  const needsPair = codec === 'pcmu' || targetRate === 8000;
+  const alignedStep = needsPair ? 4 : 2;
+  const alignedBytes = Math.floor(rawCombined.length / alignedStep) * alignedStep;
+  state.liveMicPcmRemainder =
+    alignedBytes < rawCombined.length ? Buffer.from(rawCombined.subarray(alignedBytes)) : undefined;
+  if (alignedBytes <= 0) return true;
+
+  const inPcm = rawCombined.subarray(0, alignedBytes);
+  const inSampleCount = alignedBytes >> 1;
 
   let encoded: Buffer;
   if (codec === 'pcmu') {
     // 16kHz -> 8kHz anti-alias 2-tap average + exact G.711 u-law encode
-    const outCount = Math.floor(inSampleCount / 2);
+    const outCount = inSampleCount >> 1;
     encoded = Buffer.allocUnsafe(outCount);
     for (let i = 0; i < outCount; i++) {
-      const s0 = pcm16kBuffer.readInt16LE(i * 4);
-      const s1 = pcm16kBuffer.readInt16LE(i * 4 + 2);
+      const s0 = inPcm.readInt16LE(i * 4);
+      const s1 = inPcm.readInt16LE(i * 4 + 2);
       encoded[i] = linearToMuLaw((s0 + s1) * 0.5);
     }
   } else if (targetRate === 16000) {
-    encoded = pcm16kBuffer.subarray(0, inSampleCount * 2);
+    encoded = inPcm;
   } else if (targetRate === 8000) {
-    const outCount = Math.floor(inSampleCount / 2);
+    const outCount = inSampleCount >> 1;
     encoded = Buffer.allocUnsafe(outCount * 2);
     for (let i = 0; i < outCount; i++) {
-      const s0 = pcm16kBuffer.readInt16LE(i * 4);
-      const s1 = pcm16kBuffer.readInt16LE(i * 4 + 2);
+      const s0 = inPcm.readInt16LE(i * 4);
+      const s1 = inPcm.readInt16LE(i * 4 + 2);
       encoded.writeInt16LE(Math.round((s0 + s1) * 0.5), i * 2);
     }
   } else {
@@ -1770,8 +1797,8 @@ export function injectOperatorAudioFrame(callId: string, pcm16kBuffer: Buffer): 
       const pos = i * ratio;
       const idx = Math.floor(pos);
       const frac = pos - idx;
-      const s0 = pcm16kBuffer.readInt16LE(Math.min(idx, inSampleCount - 1) * 2);
-      const s1 = pcm16kBuffer.readInt16LE(Math.min(idx + 1, inSampleCount - 1) * 2);
+      const s0 = inPcm.readInt16LE(Math.min(idx, inSampleCount - 1) * 2);
+      const s1 = inPcm.readInt16LE(Math.min(idx + 1, inSampleCount - 1) * 2);
       encoded.writeInt16LE(Math.round(s0 + (s1 - s0) * frac), i * 2);
     }
   }
@@ -1783,21 +1810,40 @@ export function injectOperatorAudioFrame(callId: string, pcm16kBuffer: Buffer): 
       ? Buffer.concat([state.liveMicRemainder, encoded])
       : encoded;
 
-  let offset = 0;
-  try {
-    while (offset + frameBytes <= combined.length) {
-      if (state.transport.ended) return false;
-      state.hasSentAudio = true;
-      state.transport.sendAudioFrame(combined.subarray(offset, offset + frameBytes));
-      offset += frameBytes;
-    }
-    state.liveMicRemainder =
-      offset < combined.length ? Buffer.from(combined.subarray(offset)) : undefined;
-    return true;
-  } catch (err) {
-    console.error(`[Fonoster Live Mic] Failed sending mic frame for ${callId}:`, err);
-    return false;
+  if (!state.liveMicQueue) {
+    state.liveMicQueue = [];
   }
+  let offset = 0;
+  while (offset + frameBytes <= combined.length) {
+    state.liveMicQueue.push(Buffer.from(combined.subarray(offset, offset + frameBytes)));
+    offset += frameBytes;
+  }
+  state.liveMicRemainder =
+    offset < combined.length ? Buffer.from(combined.subarray(offset)) : undefined;
+
+  // Keep mic queue tight (max 14 frames = 280ms) while absorbing browser 42ms chunk bursts smoothly
+  if (state.liveMicQueue.length > 14) {
+    state.liveMicQueue.splice(0, state.liveMicQueue.length - 8);
+  }
+
+  if (!state.liveMicPacerTimer) {
+    state.liveMicPacerTimer = setInterval(() => {
+      if (state.transport.ended || !state.liveMicActive) {
+        clearLiveMicPacer(state);
+        return;
+      }
+      const nextFrame = state.liveMicQueue?.shift();
+      if (!nextFrame) return;
+      try {
+        state.hasSentAudio = true;
+        state.transport.sendAudioFrame(nextFrame);
+      } catch (err) {
+        console.error(`[Fonoster Live Mic] Failed sending mic frame for ${callId}:`, err);
+        clearLiveMicPacer(state);
+      }
+    }, 20);
+  }
+  return true;
 }
 
 /**
@@ -1991,11 +2037,15 @@ export function attachFonosterVoiceServer(
   httpServer: HttpServer,
   hooks: FonosterVoiceBridgeHooks
 ): WebSocketServer {
-  const wss = new WebSocketServer({ noServer: true });
+  const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false });
 
   httpServer.on('upgrade', (req, socket, head) => {
     const pathname = (req.url || '').split('?')[0];
     if (pathname !== '/api/fonoster/stream') return;
+
+    if ('setNoDelay' in socket && typeof socket.setNoDelay === 'function') {
+      socket.setNoDelay(true);
+    }
 
     console.log(
       '[Fonoster Voice] Incoming WebSocket upgrade request:',
@@ -2331,8 +2381,8 @@ function handleDualProtocolSocket(ws: WebSocket, hooks: FonosterVoiceBridgeHooks
       if (float16k.length > 0) {
         const pcm16Out = Buffer.allocUnsafe(float16k.length * 2);
         for (let i = 0; i < float16k.length; i++) {
-          const s = Math.max(-1, Math.min(1, float16k[i] * 1.35));
-          pcm16Out.writeInt16LE(Math.round(s * 32767), i * 2);
+          const s = Math.tanh(float16k[i] * 1.25);
+          pcm16Out.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(s * 32767))), i * 2);
         }
         broadcastMonitorAudio(activeSessionObj.id, pcm16Out, 1.0);
       }
@@ -2636,7 +2686,7 @@ function handleDualProtocolSocket(ws: WebSocket, hooks: FonosterVoiceBridgeHooks
 
     if (activeState) {
       activeState.liveMicActive = false;
-      activeState.liveMicRemainder = undefined;
+      clearLiveMicPacer(activeState);
       activeState.holdMusicActive = false;
       activeState.holdMusicEpoch = undefined;
       activeState.playbackEpoch += 1;

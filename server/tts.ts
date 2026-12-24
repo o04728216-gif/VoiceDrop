@@ -500,16 +500,16 @@ async function getOrSynthesizeFloatAudio(
  * ITU-T G.711 mu-law encoding of a signed 16-bit PCM sample.
  */
 function linearToMulaw(sample: number): number {
-  const MULAW_MAX = 0x7fff;
+  const MULAW_CLIP = 32635;
   const MULAW_BIAS = 0x84;
 
   let sign = 0;
-  let pcm = sample;
+  let pcm = Math.round(sample);
   if (pcm < 0) {
     sign = 0x80;
     pcm = -pcm;
   }
-  if (pcm > MULAW_MAX) pcm = MULAW_MAX;
+  if (pcm > MULAW_CLIP) pcm = MULAW_CLIP;
   pcm += MULAW_BIAS;
 
   let exponent = 7;
@@ -564,16 +564,39 @@ function resampleMonoFloat32(
   outRate: number
 ): Float32Array {
   if (inRate === outRate || input.length === 0) return input;
+
+  // Apply gentle zero-phase 2-pass anti-aliasing low-pass before downsampling
+  // so 24kHz sibilants (S/SH/T/F) never fold down into 0-4kHz as crunchy static on phone lines
+  let src = input;
+  if (outRate < inRate) {
+    const cutoffHz = outRate * 0.42;
+    const rc = 1 / (2 * Math.PI * cutoffHz);
+    const dt = 1 / inRate;
+    const alpha = dt / (rc + dt);
+    const tmp = new Float32Array(input.length);
+    let y = input[0];
+    for (let i = 0; i < input.length; i++) {
+      y += alpha * (input[i] - y);
+      tmp[i] = y;
+    }
+    y = tmp[tmp.length - 1];
+    for (let i = tmp.length - 1; i >= 0; i--) {
+      y += alpha * (tmp[i] - y);
+      tmp[i] = y;
+    }
+    src = tmp;
+  }
+
   const ratio = inRate / outRate;
-  const outLength = Math.max(1, Math.floor(input.length / ratio));
+  const outLength = Math.max(1, Math.floor(src.length / ratio));
   const out = new Float32Array(outLength);
 
   for (let i = 0; i < outLength; i++) {
     const pos = i * ratio;
     const idx = Math.floor(pos);
     const frac = pos - idx;
-    const s0 = input[idx] ?? 0;
-    const s1 = input[Math.min(idx + 1, input.length - 1)] ?? s0;
+    const s0 = src[idx] ?? 0;
+    const s1 = src[Math.min(idx + 1, src.length - 1)] ?? s0;
     out[i] = s0 + (s1 - s0) * frac;
   }
 
@@ -590,12 +613,25 @@ function encodeTelephonySamples(
   const leadSamples = Math.round((sampleRate * leadInMs) / 1000);
   const tailSamples = Math.round((sampleRate * tailMs) / 1000);
   const totalSamples = leadSamples + samples.length + tailSamples;
+  const fadeInLen = Math.min(samples.length >> 1, Math.round(sampleRate * 0.004));
+  const fadeOutLen = Math.min(samples.length >> 1, Math.round(sampleRate * 0.006));
+
+  const getSample = (i: number): number => {
+    let s = samples[i];
+    if (i < fadeInLen && fadeInLen > 0) {
+      s *= i / fadeInLen;
+    } else if (i >= samples.length - fadeOutLen && fadeOutLen > 0) {
+      s *= (samples.length - 1 - i) / fadeOutLen;
+    }
+    // Gentle soft-limiter prevents harsh digital clipping on loud speech peaks
+    return Math.tanh(s * 1.05);
+  };
 
   if (codec === 'pcmu') {
     const out = Buffer.alloc(totalSamples, 0xff); // 0xff is exact mu-law silence
     for (let i = 0; i < samples.length; i++) {
-      const clamped = Math.max(-1, Math.min(1, samples[i]));
-      const int16 = clamped < 0 ? Math.round(clamped * 32768) : Math.round(clamped * 32767);
+      const s = getSample(i);
+      const int16 = s < 0 ? Math.round(s * 32768) : Math.round(s * 32767);
       out[leadSamples + i] = linearToMulaw(int16);
     }
     return out;
@@ -603,9 +639,9 @@ function encodeTelephonySamples(
 
   const out = Buffer.alloc(totalSamples * 2, 0);
   for (let i = 0; i < samples.length; i++) {
-    const clamped = Math.max(-1, Math.min(1, samples[i]));
-    const int16 = clamped < 0 ? Math.round(clamped * 32768) : Math.round(clamped * 32767);
-    out.writeInt16LE(int16, (leadSamples + i) * 2);
+    const s = getSample(i);
+    const int16 = s < 0 ? Math.round(s * 32768) : Math.round(s * 32767);
+    out.writeInt16LE(Math.max(-32768, Math.min(32767, int16)), (leadSamples + i) * 2);
   }
   return out;
 }

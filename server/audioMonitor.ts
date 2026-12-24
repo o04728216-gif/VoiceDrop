@@ -151,8 +151,8 @@ export function broadcastMonitorAudio(callId: string, pcm16Frame: Buffer, gain =
   }
 
   for (const ws of group) {
-    // Drop frames if client socket has >6.4KB (~200ms) queued so live audio never drifts behind real time
-    if (ws.readyState === WebSocket.OPEN && ws.bufferedAmount < 6400) {
+    // Allow up to ~750ms buffer headroom so HTTPS/proxy jitter never drops mid-word audio frames
+    if (ws.readyState === WebSocket.OPEN && ws.bufferedAmount < 24000) {
       ws.send(payload, { binary: true, compress: false });
     }
   }
