@@ -22,14 +22,12 @@ let cachedGrpcModule: any = null;
 let cachedCallsClientCtor: any = null;
 
 // Fonoster createCallRequestSchema allows up to 120 seconds (default is 30s/60s).
-// Using 120s lets the recipient's phone ring all the way to its carrier's natural end / voicemail
-// without Fonoster prematurely cutting off ringing halfway.
-const FONOSTER_RING_TIMEOUT_SECONDS = 120;
+// Standard 60s ring window (full 10-12 rings) lets carrier ringing finish naturally without ghost calls hanging for 2+ minutes.
+const FONOSTER_RING_TIMEOUT_SECONDS = 60;
 const FONOSTER_GRPC_KEEPALIVE_OPTIONS = {
-  'grpc.keepalive_time_ms': 15000,
-  'grpc.keepalive_timeout_ms': 10000,
-  'grpc.keepalive_permit_without_calls': 1,
-  'grpc.http2.max_pings_without_data': 0,
+  'grpc.keepalive_time_ms': 60000,
+  'grpc.keepalive_timeout_ms': 20000,
+  'grpc.keepalive_permit_without_calls': 0,
 };
 
 function loadGrpcFromSdk(): any {
@@ -278,12 +276,36 @@ function attachKeepaliveCallsClient(client: FonosterSDK.Client): void {
       ? (client as any).getCallsClient.bind(client)
       : null;
 
-  (client as any).getCallsClient = () => {
+  let cachedCallsClient: any = null;
+  let cachedEndpoint: string | undefined;
+
+  (client as any).__fonosterCloseCallsClient = () => {
+    if (!cachedCallsClient) return;
     try {
-      return new CallsClientCtor((client as any).endpoint, (client as any).channelCredentials, {
+      cachedCallsClient.close?.();
+    } catch {}
+    cachedCallsClient = null;
+    cachedEndpoint = undefined;
+  };
+
+  (client as any).getCallsClient = () => {
+    const currentEndpoint = (client as any).endpoint;
+    if (cachedCallsClient && cachedEndpoint === currentEndpoint) {
+      return cachedCallsClient;
+    }
+    if (cachedCallsClient) {
+      try {
+        cachedCallsClient.close?.();
+      } catch {}
+      cachedCallsClient = null;
+    }
+    try {
+      cachedCallsClient = new CallsClientCtor(currentEndpoint, (client as any).channelCredentials, {
         interceptors: (client as any).interceptors,
         ...FONOSTER_GRPC_KEEPALIVE_OPTIONS,
       });
+      cachedEndpoint = currentEndpoint;
+      return cachedCallsClient;
     } catch {
       return origGetCallsClient ? origGetCallsClient() : null;
     }
@@ -1436,11 +1458,23 @@ export async function dispatchFonosterOutboundCall(
     }
   };
 
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    try {
+      if (typeof (client as any).__fonosterCloseCallsClient === 'function') {
+        (client as any).__fonosterCloseCallsClient();
+      }
+    } catch {}
+  };
+
   return {
     client,
     ref: callRef,
     statusStream: createdCall.statusStream,
     getCallRecord,
+    close,
     appRef: cleanAppRef,
     endpoint: resolvedEndpoint,
     endpointSource,
@@ -1599,8 +1633,19 @@ export async function sayOnFonosterCall(
         frame = padded;
       }
 
+      const wasFirstAudio = !state.hasSentAudio;
       state.hasSentAudio = true;
-      state.transport.sendAudioFrame(frame);
+      try {
+        state.transport.sendAudioFrame(frame);
+        if (wasFirstAudio) {
+          console.log(
+            `[Fonoster Audio] First outbound frame sent callId=${callId} proto=${state.transport.protocol} codec=${synthesized.codec} bytes=${frame.length}`
+          );
+        }
+      } catch (sendErr) {
+        console.error(`[Fonoster Audio] Failed sending outbound frame for ${callId}:`, sendErr);
+        return false;
+      }
 
       if (i + 1 >= prebufferFrames) {
         if (i + 1 === prebufferFrames) {
@@ -1794,7 +1839,7 @@ export function detectSingleToneFrame(
 
   const cosW = Math.max(-1, Math.min(1, num / (2 * energy)));
   const freqHz = (Math.acos(cosW) / (2 * Math.PI)) * effectiveRate;
-  if (freqHz < 350 || freqHz > 2100) return null;
+  if (freqHz < 480 || freqHz > 1600) return null;
 
   let resSq = 0;
   const twoCosW = 2 * cosW;
@@ -1804,7 +1849,7 @@ export function detectSingleToneFrame(
   }
   const resRatio = resSq / energy;
   // Pure single sinusoid (even 8-bit u-law quantized) has resRatio < 0.015; speech & DTMF are > 0.06
-  if (resRatio > 0.03) return null;
+  if (resRatio > 0.02) return null;
 
   return { freqHz, rms };
 }
@@ -1825,8 +1870,6 @@ function handleDualProtocolSocket(ws: WebSocket, hooks: FonosterVoiceBridgeHooks
   let pickupContinuousSpeechMs = 0;
   let pickupVoicedMs = 0;
   let pickupTrailingSilenceMs = 0;
-  let postGreetTalkOverVoicedMs = 0;
-  let greetStartedAtMs = 0;
   let toneLockCount = 0;
   let toneLockFreqHz = 0;
   let toneLockLastRms = 0;
@@ -2012,8 +2055,6 @@ function handleDualProtocolSocket(ws: WebSocket, hooks: FonosterVoiceBridgeHooks
       return;
     }
     activeState.greetStarted = true;
-    greetStartedAtMs = Date.now();
-    postGreetTalkOverVoicedMs = 0;
     clearFonosterAmdTimers(activeState);
     if (!activeState.amdResolved) {
       activeState.amdResolved = true;
@@ -2042,7 +2083,11 @@ function handleDualProtocolSocket(ws: WebSocket, hooks: FonosterVoiceBridgeHooks
     const frameSampleCount = negotiatedCodec === 'pcmu' ? frame.length : Math.floor(frame.length / 2);
     const frameMs = frameSampleCount > 0 ? (frameSampleCount / effectiveRate) * 1000 : 20;
 
-    // Layer 2A: Real-time single-frequency voicemail beep detector (350–2100 Hz sustained >= 220ms)
+    const elapsed = Date.now() - connectedAt;
+    // Skip initial SIP pickup click/pop frames
+    if (elapsed < 250) return;
+
+    // Layer 2A: Real-time single-frequency voicemail beep detector (480–1600 Hz sustained >= 300ms)
     if (
       !beepDetected &&
       activeSessionObj &&
@@ -2054,14 +2099,14 @@ function handleDualProtocolSocket(ws: WebSocket, hooks: FonosterVoiceBridgeHooks
       if (tone) {
         if (
           toneLockCount === 0 ||
-          (Math.abs(tone.freqHz - toneLockFreqHz) <= 32 &&
-            Math.abs(tone.rms - toneLockLastRms) <= Math.max(0.03, toneLockLastRms * 0.28))
+          (Math.abs(tone.freqHz - toneLockFreqHz) <= 25 &&
+            Math.abs(tone.rms - toneLockLastRms) <= Math.max(0.025, toneLockLastRms * 0.25))
         ) {
           toneLockCount += 1;
           toneLockFreqHz =
             toneLockCount === 1 ? tone.freqHz : toneLockFreqHz * 0.8 + tone.freqHz * 0.2;
           toneLockLastRms = tone.rms;
-          if (toneLockCount >= 11) {
+          if (toneLockCount >= 15) {
             beepDetected = true;
             activeSessionObj.voicemailGreetingComplete = true;
             const hz = Math.round(toneLockFreqHz);
@@ -2078,47 +2123,33 @@ function handleDualProtocolSocket(ws: WebSocket, hooks: FonosterVoiceBridgeHooks
       }
     }
 
-    // Layer 2B: Smart real-time pickup cadence + talk-over bot monologue detector (active for full first 18s!)
-    // Catches both classic long voicemail greetings AND human-like bots/screeners that say "Hello?" then keep
-    // talking straight through VoiceDrop's outbound greeting without pausing to listen!
-    if (activeSessionObj?.answeredBy === 'voicemail' || activeSessionObj?.humanPickedUpAfterVoicemail || activeState.dtmfSeen) {
+    // Layer 2B: Pre-greeting cadence AMD ONLY (never runs after prompts start so speakerphone echo,
+    // background noise, or a real human talking mid-call can NEVER falsely mute the call!)
+    if (
+      activeState.greetStarted ||
+      elapsed > 6500 ||
+      activeSessionObj?.answeredBy === 'voicemail' ||
+      activeSessionObj?.humanPickedUpAfterVoicemail ||
+      activeState.dtmfSeen
+    ) {
       return;
     }
-    const elapsed = Date.now() - connectedAt;
-    if (elapsed < 160) return;
-    if (activeState.greetStarted && elapsed > 18000) return;
 
     const rms = computeFrameRms(frame, negotiatedCodec);
-    const isVoice = rms >= 0.022;
-    const monologueThresholdMs = activeState.greetStarted ? 2450 : 2150;
-    const voicedThresholdMs = activeState.greetStarted ? 1650 : 1450;
+    const isVoice = rms >= 0.028;
+    const monologueThresholdMs = 2600;
+    const voicedThresholdMs = 1800;
 
     if (isVoice) {
       voiceFramesSeen += 1;
       silenceAfterVoiceFrames = 0;
       pickupTrailingSilenceMs = 0;
 
-      // Track cumulative talk-over speech while VoiceDrop's greeting is playing (real humans pause & listen;
-      // recorded voicemails & AI call screeners keep talking straight over our voice!)
-      if (
-        activeState.greetStarted &&
-        greetStartedAtMs > 0 &&
-        Date.now() - greetStartedAtMs <= 12000
-      ) {
-        postGreetTalkOverVoicedMs += frameMs;
-        if (postGreetTalkOverVoicedMs >= 4200) {
-          pickupSpeechActive = false;
-          void triggerVoicemailDetected('fonoster_talkover_bot_detected');
-          return;
-        }
-      }
-
       if (!pickupSpeechActive && voiceFramesSeen >= 3) {
         pickupSpeechActive = true;
         pickupHadSpeech = true;
         pickupContinuousSpeechMs = voiceFramesSeen * frameMs;
         pickupVoicedMs = voiceFramesSeen * frameMs;
-        // Cancel any pending short-opener timer if a fake-human bot immediately resumes talking!
         if (activeState.pickupConfirmTimer) {
           clearTimeout(activeState.pickupConfirmTimer);
           activeState.pickupConfirmTimer = undefined;
@@ -2128,36 +2159,29 @@ function handleDualProtocolSocket(ws: WebSocket, hooks: FonosterVoiceBridgeHooks
         pickupVoicedMs += frameMs;
       }
 
-      // Continuous uninterrupted opening or talk-over monologue = voicemail or call-screener bot!
       if (
         pickupSpeechActive &&
         pickupContinuousSpeechMs >= monologueThresholdMs &&
         pickupVoicedMs >= voicedThresholdMs
       ) {
         pickupSpeechActive = false;
-        void triggerVoicemailDetected(
-          activeState.greetStarted ? 'fonoster_talkover_bot_detected' : 'fonoster_cadence_machine_start'
-        );
+        void triggerVoicemailDetected('fonoster_cadence_machine_start');
       }
     } else if (pickupSpeechActive) {
       silenceAfterVoiceFrames += 1;
       pickupTrailingSilenceMs += frameMs;
-      // Brief intra-word breath gaps (< 320ms) stay inside the opening monologue window
-      if (pickupTrailingSilenceMs < 320) {
+      // Brief intra-word breath gaps (< 280ms) stay inside the opening monologue window
+      if (pickupTrailingSilenceMs < 280) {
         pickupContinuousSpeechMs += frameMs;
         if (
           pickupContinuousSpeechMs >= monologueThresholdMs &&
           pickupVoicedMs >= voicedThresholdMs
         ) {
           pickupSpeechActive = false;
-          void triggerVoicemailDetected(
-            activeState.greetStarted ? 'fonoster_talkover_bot_detected' : 'fonoster_cadence_machine_start'
-          );
+          void triggerVoicemailDetected('fonoster_cadence_machine_start');
           return;
         }
       } else {
-        // Opening utterance paused cleanly — confirm briefly so fake-human "Hello? [pause] Leave a message"
-        // bots that immediately resume speaking cancel the timer before VoiceDrop greets them!
         const burstMs = pickupContinuousSpeechMs;
         pickupSpeechActive = false;
         voiceFramesSeen = 0;
@@ -2167,7 +2191,7 @@ function handleDualProtocolSocket(ws: WebSocket, hooks: FonosterVoiceBridgeHooks
         pickupVoicedMs = 0;
 
         if (!activeState.greetStarted) {
-          const confirmDelayMs = burstMs < 1100 ? 340 : 480;
+          const confirmDelayMs = burstMs < 1050 ? 180 : 300;
           if (activeState.pickupConfirmTimer) clearTimeout(activeState.pickupConfirmTimer);
           const stateRef = activeState;
           stateRef.pickupConfirmTimer = setTimeout(() => {
@@ -2315,8 +2339,8 @@ function handleDualProtocolSocket(ws: WebSocket, hooks: FonosterVoiceBridgeHooks
 
     hooks.onSessionConnected(session, meta.callRef);
 
-    // Smart quiet-pickup gate: start greeting at 1.55s ONLY if the line stayed quiet (gives delayed-start
-    // carrier voicemails & iOS Live Voicemail time to start talking before assuming human pickup!)
+    // Smart quiet-pickup gate: start greeting at 1.1s if the line stayed quiet (fast for live humans,
+    // still gives instant voicemail openers time to start talking)
     state.amdFallbackTimer = setTimeout(() => {
       state.amdFallbackTimer = undefined;
       if (
@@ -2328,15 +2352,15 @@ function handleDualProtocolSocket(ws: WebSocket, hooks: FonosterVoiceBridgeHooks
       ) {
         void triggerGreetingOnce('immediate_pickup_cadence');
       }
-    }, 1550);
+    }, 1100);
 
-    // Safety ceiling: if noisy line never resolved voicemail/human within 4.6s, proceed smoothly
+    // Safety ceiling: if noisy line never resolved voicemail/human within 4.0s, proceed smoothly
     state.amdMaxWaitTimer = setTimeout(() => {
       state.amdMaxWaitTimer = undefined;
       if (!state.greetStarted && !ended && activeSessionObj?.answeredBy !== 'voicemail') {
         void triggerGreetingOnce('immediate_pickup_cadence');
       }
-    }, 4600);
+    }, 4000);
   };
 
   const finishSession = (reason: string) => {

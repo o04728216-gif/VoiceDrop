@@ -837,13 +837,13 @@ app.post('/api/call/initiate', async (req: Request, res: Response) => {
           to: formattedTo,
           from: twilioPhone,
           url: outboundUrl,
-          timeout: 120,
+          timeout: 60,
           statusCallback: statusCallbackUrl,
           statusCallbackEvent: ['initiated', 'ringing', 'answered', 'completed'],
           statusCallbackMethod: 'POST',
           machineDetection: 'Enable',
-          machineDetectionTimeout: 10,
-          machineDetectionSpeechThreshold: 1700,
+          machineDetectionTimeout: 8,
+          machineDetectionSpeechThreshold: 2100,
           machineDetectionSpeechEndThreshold: 1000,
           machineDetectionSilenceTimeout: 2500,
           asyncAmd: 'true',
@@ -914,7 +914,7 @@ app.post('/api/call/initiate', async (req: Request, res: Response) => {
             to: formattedTo,
             answer_url: answerUrl,
             answer_method: 'POST',
-            ring_timeout: 120,
+            ring_timeout: 60,
             hangup_url: statusUrl,
             hangup_method: 'POST',
             machine_detection: 'true',
@@ -974,7 +974,7 @@ app.post('/api/call/initiate', async (req: Request, res: Response) => {
           to: formattedTo,
           from: telnyxPhone,
           url: texmlUrl,
-          timeout_secs: 120,
+          timeout_secs: 60,
           status_callback: statusUrl,
           connection_id: telnyxConnectionId,
           answering_machine_detection: 'detect',
@@ -1054,11 +1054,11 @@ app.post('/api/call/initiate', async (req: Request, res: Response) => {
           To: formattedTo,
           From: signalwirePhone || '',
           Url: lamlUrl,
-          Timeout: '120',
+          Timeout: '60',
           StatusCallback: statusUrl,
           MachineDetection: 'Enable',
-          MachineDetectionTimeout: '10',
-          MachineDetectionSpeechThreshold: '1700',
+          MachineDetectionTimeout: '8',
+          MachineDetectionSpeechThreshold: '2100',
           MachineDetectionSpeechEndThreshold: '1000',
           MachineDetectionSilenceTimeout: '2500',
           AsyncAmd: 'true',
@@ -1234,7 +1234,39 @@ app.post('/api/call/initiate', async (req: Request, res: Response) => {
           let lastStatusSeen = '';
           let lastCauseSeen = '';
           let postAnswerWatchdogStarted = false;
-          const ringTimeoutSec = dispatched.ringTimeoutSeconds || 120;
+          const ringTimeoutSec = dispatched.ringTimeoutSeconds || 60;
+
+          const normalizeFonosterCdrStatus = (raw: unknown): string => {
+            if (raw === undefined || raw === null) return '';
+            if (typeof raw === 'number' || /^\d+$/.test(String(raw).trim())) {
+              const codeMap: Record<number, string> = {
+                0: 'UNKNOWN',
+                1: 'NORMAL_CLEARING',
+                2: 'CALL_REJECTED',
+                3: 'UNALLOCATED',
+                4: 'NO_USER_RESPONSE',
+                5: 'NO_ROUTE_DESTINATION',
+                6: 'NO_ANSWER',
+                7: 'USER_BUSY',
+                8: 'NOT_ACCEPTABLE_HERE',
+                9: 'SERVICE_UNAVAILABLE',
+                10: 'INVALID_NUMBER_FORMAT',
+              };
+              return codeMap[Number(raw)] || '';
+            }
+            return String(raw).trim().toUpperCase();
+          };
+
+          const isCdrEnded = (cdr: any): { ended: boolean; status: string } => {
+            const status = normalizeFonosterCdrStatus(cdr?.status);
+            const endedAtNum = Number(cdr?.endedAt);
+            const ended = Boolean(
+              cdr &&
+                ((Number.isFinite(endedAtNum) && endedAtNum > 0) ||
+                  (status && status !== 'UNKNOWN'))
+            );
+            return { ended, status };
+          };
 
           const startPostAnswerWatchdog = (answeredAtMs: number) => {
             if (postAnswerWatchdogStarted) return;
@@ -1285,12 +1317,7 @@ app.post('/api/call/initiate', async (req: Request, res: Response) => {
 
                   const activeVoice = getActiveFonosterState(callId);
                   const cdr = await dispatched.getCallRecord(dispatched.ref);
-                  const cdrStatus = cdr?.status ? String(cdr.status).toUpperCase() : '';
-                  const cdrEnded = Boolean(
-                    cdr &&
-                      ((typeof cdr.endedAt === 'number' && cdr.endedAt > 0) ||
-                        (cdrStatus && cdrStatus !== 'UNKNOWN'))
-                  );
+                  const { ended: cdrEnded, status: cdrStatus } = isCdrEnded(cdr);
 
                   if (cdrEnded) {
                     const isNormal = cdrStatus === 'NORMAL_CLEARING';
@@ -1353,8 +1380,6 @@ app.post('/api/call/initiate', async (req: Request, res: Response) => {
                     break;
                   }
 
-                  // If 5.2+ seconds passed after ANSWER and AppBridge still never connected to /api/fonoster/stream,
-                  // Fonoster's ~2.5s AppBridge dial timeout has already fired and dropped the call.
                   if (
                     !activeVoice &&
                     !live.promptsStarted &&
@@ -1381,19 +1406,21 @@ app.post('/api/call/initiate', async (req: Request, res: Response) => {
                 }
               } finally {
                 fonosterImmediateCdrCheckers.delete(callId);
+                dispatched.close();
               }
             })();
           };
 
-          // Resilient fallback if the TrackCall gRPC stream closes or resets while the phone is STILL ringing
-          // (e.g., reverse proxy idle timeout): keep the call ringing and monitor Fonoster CDR + WebSocket pickup
-          // until the recipient answers or the carrier naturally ends ringing!
+          // Resilient fallback if TrackCall closes or errors before a terminal event arrives:
+          // - On clean stream_closed: poll CDR for at most 8s so VoiceDrop stops ringing promptly when the phone stopped!
+          // - On stream_error: monitor CDR up to ringTimeoutSec + 8s (max 5 consecutive null CDR checks before stopping).
           const monitorRingingUntilOutcome = async (reason: string, streamErr?: any) => {
             const initialSession = getSessionById(callId);
             if (
               !initialSession ||
               !['queued', 'initiating', 'ringing'].includes(initialSession.status)
             ) {
+              dispatched.close();
               return;
             }
             if (getActiveFonosterState(callId)) {
@@ -1403,15 +1430,25 @@ app.post('/api/call/initiate', async (req: Request, res: Response) => {
               return;
             }
 
-            const startedAtMs = new Date(initialSession.createdAt).getTime();
-            const maxRingWatchMs = (ringTimeoutSec + 20) * 1000;
+            const monitorStartedMs = Date.now();
+            const callStartedMs = new Date(initialSession.createdAt).getTime();
+            const isCleanClose = reason === 'stream_closed';
+            const pollIntervalMs = isCleanClose ? 600 : 1000;
+            const maxRingWatchMs = (ringTimeoutSec + 8) * 1000;
+            const maxCleanCloseWaitMs = 8_000;
+            let consecutiveNullCdrs = 0;
             let loggedStillRinging = false;
 
-            while (Date.now() - startedAtMs < maxRingWatchMs) {
+            while (
+              Date.now() - callStartedMs < maxRingWatchMs &&
+              (!isCleanClose || Date.now() - monitorStartedMs < maxCleanCloseWaitMs)
+            ) {
               const live = getSessionById(callId);
-              if (!live) return;
+              if (!live) {
+                dispatched.close();
+                return;
+              }
 
-              // If the call already transitioned to answered/active (via /api/fonoster/stream WebSocket), hand off cleanly!
               if (
                 getActiveFonosterState(callId) ||
                 ['in-progress', 'collecting-input', 'awaiting-operator'].includes(live.status)
@@ -1422,16 +1459,17 @@ app.post('/api/call/initiate', async (req: Request, res: Response) => {
                 return;
               }
               if (['completed', 'failed', 'busy', 'no-answer'].includes(live.status)) {
+                dispatched.close();
                 return;
               }
 
               const cdr = await dispatched.getCallRecord(dispatched.ref);
-              const cdrStatus = cdr?.status ? String(cdr.status).toUpperCase() : '';
-              const cdrEnded = Boolean(
-                cdr &&
-                  ((typeof cdr.endedAt === 'number' && cdr.endedAt > 0) ||
-                    (cdrStatus && cdrStatus !== 'UNKNOWN'))
-              );
+              if (!cdr) {
+                consecutiveNullCdrs += 1;
+              } else {
+                consecutiveNullCdrs = 0;
+              }
+              const { ended: cdrEnded, status: cdrStatus } = isCdrEnded(cdr);
 
               if (cdrEnded) {
                 const isBusy = cdrStatus === 'USER_BUSY';
@@ -1483,39 +1521,55 @@ app.post('/api/call/initiate', async (req: Request, res: Response) => {
                   data: { callRef: dispatched.ref, cdrStatus, lastStatusSeen, lastCauseSeen },
                 });
                 void finalizeCallRecording(live);
+                dispatched.close();
                 return;
+              }
+
+              if (!isCleanClose && consecutiveNullCdrs >= 5) {
+                console.warn(
+                  `[Fonoster Ring Monitor] Stopping ring monitor for callId=${callId} ref=${dispatched.ref} after ${consecutiveNullCdrs} consecutive missing CDR responses.`
+                );
+                break;
               }
 
               if (!loggedStillRinging) {
                 loggedStillRinging = true;
                 console.warn(
-                  `[Fonoster Ring Monitor] TrackCall ${reason} while callId=${callId} ref=${dispatched.ref} is still ringing (lastStatus=${lastStatusSeen || 'none'}). Continuing to monitor CDR & WebSocket pickup instead of cutting off.`
+                  `[Fonoster Ring Monitor] TrackCall ${reason} while callId=${callId} ref=${dispatched.ref} (lastStatus=${lastStatusSeen || 'none'}). Checking CDR briefly before ending ringing state.`
                 );
               }
 
-              await new Promise((resolve) => setTimeout(resolve, 1000));
+              await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
             }
 
-            // Full ring window elapsed with no answer and no stream pickup
+            // Stream closed / CDR unavailable or ring window ended with no answer and no active voice stream
             const finalLive = getSessionById(callId);
             if (
               finalLive &&
               ['queued', 'initiating', 'ringing'].includes(finalLive.status) &&
               !getActiveFonosterState(callId)
             ) {
-              finalLive.status = 'no-answer';
+              const markNoAnswer = lastStatusSeen === 'PROGRESS' || (!isCleanClose && consecutiveNullCdrs < 5);
+              finalLive.status = markNoAnswer ? 'no-answer' : 'failed';
               finalLive.completedAt = new Date().toISOString();
               persistSessionsToDisk();
               addSessionEvent(finalLive, {
-                type: 'call-state',
-                title: 'No Answer (Fonoster)',
+                type: markNoAnswer ? 'call-state' : 'error',
+                title: markNoAnswer ? 'No Answer (Fonoster)' : 'Fonoster Ring Stream Ended',
                 description: streamErr?.details
-                  ? `No answer after full ring window (stream notice: ${streamErr.details}).`
-                  : 'Recipient did not answer before the full ring window ended.',
-                data: { callRef: dispatched.ref, lastStatusSeen, lastCauseSeen },
+                  ? `Call ended without answer (stream notice: ${streamErr.details}).`
+                  : isCleanClose
+                  ? markNoAnswer
+                    ? 'Recipient stopped ringing without answering.'
+                    : 'Fonoster tracking stream closed before the call began ringing or connected.'
+                  : consecutiveNullCdrs >= 5
+                  ? 'Lost contact with Fonoster call record while ringing. Stopped ringing indicator.'
+                  : 'Recipient did not answer before the ring window ended.',
+                data: { callRef: dispatched.ref, lastStatusSeen, lastCauseSeen, reason },
               });
               void finalizeCallRecording(finalLive);
             }
+            dispatched.close();
           };
 
           try {
@@ -1551,9 +1605,8 @@ app.post('/api/call/initiate', async (req: Request, res: Response) => {
                 }
               } else if (rawStatus === 'ANSWER') {
                 receivedTerminalUpdate = true;
-                // Never resurrect an already-ended/failed/declined call if a late ANSWER arrives
                 if (['completed', 'failed', 'busy', 'no-answer'].includes(s.status)) {
-                  continue;
+                  break;
                 }
                 const answeredAtMs = Date.now();
                 if (!['in-progress', 'collecting-input', 'awaiting-operator'].includes(s.status)) {
@@ -1577,6 +1630,7 @@ app.post('/api/call/initiate', async (req: Request, res: Response) => {
                   description: cause ? `Recipient line busy (${cause}).` : 'Recipient line is busy.',
                 });
                 void finalizeCallRecording(s);
+                break;
               } else if (rawStatus === 'NOANSWER' || rawStatus === 'CANCEL') {
                 receivedTerminalUpdate = true;
                 if (!['completed', 'failed', 'busy', 'no-answer'].includes(s.status)) {
@@ -1590,6 +1644,7 @@ app.post('/api/call/initiate', async (req: Request, res: Response) => {
                   });
                   void finalizeCallRecording(s);
                 }
+                break;
               } else if (rawStatus === 'FAILED' || rawStatus === 'ERROR') {
                 receivedTerminalUpdate = true;
                 if (!['completed', 'failed', 'busy', 'no-answer'].includes(s.status)) {
@@ -1597,8 +1652,9 @@ app.post('/api/call/initiate', async (req: Request, res: Response) => {
                   let resolvedCause = cause;
                   if (!resolvedCause) {
                     const cdr = await dispatched.getCallRecord(dispatched.ref);
-                    if (cdr?.status && String(cdr.status).toUpperCase() !== 'UNKNOWN') {
-                      resolvedCause = String(cdr.status).toUpperCase();
+                    const normalized = normalizeFonosterCdrStatus(cdr?.status);
+                    if (normalized && normalized !== 'UNKNOWN') {
+                      resolvedCause = normalized;
                     }
                   }
                   const isInstantDrop = elapsedSinceStartMs < 5000;
@@ -1637,13 +1693,14 @@ app.post('/api/call/initiate', async (req: Request, res: Response) => {
                   });
                   void finalizeCallRecording(s);
                 }
+                break;
               }
             }
 
-            // If TrackCall stream ended before a terminal status arrived, verify CDR and keep monitoring
-            // if the phone is still ringing instead of prematurely marking the call failed!
             if (!receivedTerminalUpdate) {
               await monitorRingingUntilOutcome('stream_closed');
+            } else if (!postAnswerWatchdogStarted) {
+              dispatched.close();
             }
           } catch (streamErr: any) {
             console.error(
@@ -1771,28 +1828,28 @@ function findSession(req: Request): CallSession | undefined {
 // AMD, SPEECH TRANSCRIPTION & RECORDING HELPERS
 // -------------------------------------------------------------
 const VOICEMAIL_SPEECH_REGEX =
-  /\b(voicemail|voice\s+mail|voice\s+message|voice\s+messaging|messaging\s+system|automated\s+voice|your\s+call\s+has\s+been\s+forwarded|call\s+has\s+been\s+forwarded|forwarded\s+to|leave\s+(?:a|your|me\s+a)?\s*(?:brief\s+|short\s+|detailed\s+)?message|leave\s+your\s+name|leave\s+your\s+number|leave\s+your\s+details|drop\s+(?:a|me\s+a)\s+(?:message|note|text)|record\s+your\s+(?:message|name)|after\s+the\s+(?:tone|beep|signal|sound)|at\s+the\s+(?:tone|beep|sound)|following\s+the\s+(?:tone|beep)|when\s+you\s+hear\s+the\s+(?:tone|beep)|is\s+not\s+available|isn'?t\s+available|not\s+available|no\s+one\s+is\s+available|currently\s+unavailable|temporarily\s+unavailable|unavailable|cannot\s+take\s+your\s+call|can'?t\s+take\s+your\s+call|can'?t\s+come\s+to\s+the\s+phone|can'?t\s+answer(?:\s+the\s+phone|\s+right\s+now)?|can'?t\s+get\s+to\s+the\s+phone|couldn'?t\s+get\s+to\s+the\s+phone|couldn'?t\s+answer|can'?t\s+pick\s+up|couldn'?t\s+pick\s+up|cannot\s+pick\s+up|unable\s+to\s+take\s+your\s+call|unable\s+to\s+answer|unable\s+to\s+come\s+to\s+the\s+phone|away\s+from\s+(?:my|the)\s+(?:phone|desk)|not\s+(?:near|at)\s+(?:my|the)\s+(?:phone|desk)|stepped\s+(?:away|out)|out\s+of\s+the\s+office|office\s+is\s+(?:currently\s+)?closed|sorry\s+i\s+missed\s+(?:you|your\s+call)|sorry\s+we\s+missed\s+(?:you|your\s+call)|missed\s+your\s+call|busy\s+(?:right\s+now|at\s+the\s+moment)|on\s+(?:another|the\s+other)\s+(?:line|call)|call\s+you\s+(?:right\s+)?back|get\s+(?:right\s+)?back\s+(?:to|with)\s+you|return\s+your\s+call|hit\s+you\s+back|shoot\s+me\s+a\s+text|send\s+(?:me\s+)?a\s+text|text\s+me\s+instead|just\s+text\s+me|leave\s+me\s+a\s+text|try\s+(?:me\s+back|me\s+again|again\s+later|your\s+call\s+again)|call\s+back\s+later|mailbox(?:\s+is\s+full)?|has\s+not\s+been\s+set\s+up|not\s+been\s+set\s+up|cannot\s+accept\s+(?:any\s+)?messages|more\s+options|finished\s+recording|you'?ve\s+reached|you\s+have\s+reached|you\s+reached|you(?:'ve|\s+have)?\s+got\s+(?:the\s+)?(?:voicemail|mailbox|phone|desk|office|line|number)|thanks?\s+for\s+calling|thank\s+you\s+for\s+calling|subscriber\s+you\s+have\s+dialed|wireless\s+customer|mobile\s+subscriber|google\s+voice|person\s+you\s+(?:are|'re)\s+(?:trying\s+to\s+reach|calling)|number\s+you\s+(?:have\s+)?(?:dialed|reached)|hang\s+up\s+(?:or\s+press|and\s+try\s+again)|press\s+pound|re-?record|cannot\s+be\s+completed|no\s+longer\s+in\s+service|not\s+in\s+service|all\s+circuits\s+are\s+busy|switched\s+off|out\s+of\s+coverage|buz[oó]n\s+de\s+voz|deje\s+su\s+mensaje|despu[eé]s\s+del\s+tono|no\s+est[aá]\s+disponible|messagerie\s+vocale|laissez\s+un\s+message|apr[eè]s\s+le\s+bip)\b/i;
+  /\b(voicemail|voice\s+mail|voice\s+message|voice\s+messaging|messaging\s+system|automated\s+voice|your\s+call\s+has\s+been\s+forwarded|call\s+has\s+been\s+forwarded|forwarded\s+to\s+(?:voice\s*mail|the\s+messaging|an\s+automated)|leave\s+(?:a|your|me\s+a)?\s*(?:brief\s+|short\s+|detailed\s+)?message|leave\s+your\s+name|leave\s+your\s+number|leave\s+your\s+details|record\s+your\s+(?:message|name)|after\s+the\s+(?:tone|beep|signal|sound)|at\s+the\s+(?:tone|beep|sound)|following\s+the\s+(?:tone|beep)|when\s+you\s+hear\s+the\s+(?:tone|beep)|no\s+one\s+is\s+available|currently\s+unavailable|temporarily\s+unavailable|cannot\s+take\s+your\s+call|can'?t\s+take\s+your\s+call|can'?t\s+come\s+to\s+the\s+phone|can'?t\s+get\s+to\s+the\s+phone|couldn'?t\s+get\s+to\s+the\s+phone|unable\s+to\s+take\s+your\s+call|unable\s+to\s+come\s+to\s+the\s+phone|away\s+from\s+(?:my|the)\s+(?:phone|desk)|not\s+(?:near|at)\s+(?:my|the)\s+(?:phone|desk)|out\s+of\s+the\s+office|office\s+is\s+(?:currently\s+)?closed|mailbox(?:\s+is\s+full)?|has\s+not\s+been\s+set\s+up|not\s+been\s+set\s+up|cannot\s+accept\s+(?:any\s+)?messages|more\s+options|finished\s+recording|you'?ve\s+reached\s+(?:the\s+)?(?:voice\s*mail|mailbox|automated)|you\s+have\s+reached\s+(?:the\s+)?(?:voice\s*mail|mailbox|automated)|subscriber\s+you\s+have\s+dialed|wireless\s+customer|mobile\s+subscriber|google\s+voice|person\s+you\s+(?:are|'re)\s+(?:trying\s+to\s+reach|calling)|number\s+you\s+(?:have\s+)?(?:dialed|reached)\s+is|hang\s+up\s+(?:or\s+press|and\s+try\s+again)|press\s+pound|re-?record|cannot\s+be\s+completed|no\s+longer\s+in\s+service|not\s+in\s+service|all\s+circuits\s+are\s+busy|switched\s+off|out\s+of\s+coverage|sorry\s+i\s+missed\s+your\s+call|sorry\s+we\s+missed\s+your\s+call|buz[oó]n\s+de\s+voz|deje\s+su\s+mensaje|despu[eé]s\s+del\s+tono|no\s+est[aá]\s+disponible|messagerie\s+vocale|laissez\s+un\s+message|apr[eè]s\s+le\s+bip)\b/i;
 
-// Detects AI Call Screeners (Google Call Screen, Apple Live Voicemail/Siri, Samsung Bixby),
-// spam-blocker bots (Robokiller, YouMail, Hiya, Nomorobo, Call Control), and auto-attendant IVRs
-// that sound conversational / human-like to fool basic carrier AMD!
+// Detects unambiguous AI Call Screeners (Google Call Screen, Apple Live Voicemail/Siri, Samsung Bixby),
+// spam-blocker bots (Robokiller, YouMail, Nomorobo, Call Guardian), and auto-attendant IVRs.
 const CALL_SCREENER_BOT_REGEX =
-  /\b(google\s+assistant|screening\s+service|screening\s+(?:this|your)\s+call|screen\s+this\s+call|call\s+screen(?:er|ing)?|call\s+guardian|call\s+control|call\s+filter|call\s+blocker|spam\s+blocker|robokiller|youmail|nomorobo|bixby|siri|live\s+voicemail|automated\s+(?:assistant|screening|attendant|system|receptionist|service)|virtual\s+assistant|digital\s+assistant|ai\s+assistant|smart\s+assistant|auto\s+attendant|get\s+a\s+transcript|getting\s+a\s+transcript|live\s+transcript|transcribing\s+this\s+call|pass\s+(?:it|that|your\s+message)\s+along|let\s+them\s+know|see\s+if\s+(?:they'?re|they\s+are|he'?s|she'?s|i\s+can\s+connect)|check\s+if\s+(?:they'?re|they\s+are|he'?s|she'?s)|(?:go\s+ahead\s+and\s+)?(?:say|state)\s+(?:why\s+you(?:'re|\s+are)\s+calling|your\s+name)|please\s+state\s+your\s+name|tell\s+me\s+(?:your\s+name|who(?:'s|\s+is)\s+calling\s+and\s+why)|name\s+and\s+(?:the\s+)?reason|reason\s+for\s+(?:calling|your\s+call)|what\s+(?:this|your)\s+call\s+is\s+(?:regarding|about)|who(?:'s|\s+is)\s+calling\s+and\s+why|just\s+kidding|fooled\s+you|tricked\s+you|prove\s+you(?:'re|\s+are)\s+(?:not\s+a\s+robot|human)|not\s+a\s+robot|to\s+(?:connect|complete)\s+your\s+call|to\s+be\s+connected|press\s+(?:1|one|2|two|3|three|star|pound|zero)\s+(?:to|for)|for\s+(?:english|spanish)\s+press|if\s+you\s+know\s+your\s+party|dial\s+the\s+extension|menu\s+options|listen\s+carefully|your\s+call\s+is\s+important|next\s+available\s+(?:representative|agent)|thank\s+you\s+for\s+holding|please\s+hold\s+while\s+we|recorded\s+for\s+quality|training\s+purposes)\b/i;
+  /\b(google\s+assistant|screening\s+service|screening\s+(?:this|your)\s+call|screen\s+this\s+call|call\s+screen(?:er|ing)?|call\s+guardian|call\s+control|call\s+filter|call\s+blocker|spam\s+blocker|robokiller|youmail|nomorobo|bixby|siri|live\s+voicemail|automated\s+(?:assistant|screening|attendant|system|receptionist|service)|virtual\s+assistant|digital\s+assistant|ai\s+assistant|smart\s+assistant|auto\s+attendant|get\s+a\s+transcript|getting\s+a\s+transcript|live\s+transcript|transcribing\s+this\s+call|pass\s+(?:it|that|your\s+message)\s+along|please\s+state\s+your\s+name|state\s+your\s+name\s+and\s+(?:the\s+)?reason|say\s+why\s+you(?:'re|\s+are)\s+calling|name\s+and\s+(?:the\s+)?reason\s+for\s+calling|record\s+your\s+name\s+and\s+reason|prove\s+you(?:'re|\s+are)\s+(?:not\s+a\s+robot|human)|not\s+a\s+robot|to\s+(?:connect|complete)\s+your\s+call|press\s+(?:1|one|2|two|3|three|star|pound|zero)\s+(?:to|for)|for\s+(?:english|spanish)\s+press|if\s+you\s+know\s+your\s+party|dial\s+the\s+extension|menu\s+options|listen\s+carefully|your\s+call\s+is\s+important|next\s+available\s+(?:representative|agent)|thank\s+you\s+for\s+holding|please\s+hold\s+while\s+we|recorded\s+for\s+quality|training\s+purposes)\b/i;
 
 // Spoken number-word detector for carrier default voicemails transcribed as words ("eight four seven three five zero...")
+// Excludes "oh" so casual human fillers ("oh, oh okay") never count as digits.
 const SPOKEN_DIGIT_WORD_REGEX =
-  /\b(zero|oh|one|two|three|four|five|six|seven|eight|nine|\d)\b/gi;
+  /\b(zero|one|two|three|four|five|six|seven|eight|nine|\d)\b/gi;
 
-// Real live humans interrupting with interactive questions (prevents false positives on cumulative word-count rule)
+// Real live humans interrupting with interactive questions (prevents false positives on pre-greeting word-count rule)
 const LIVE_HUMAN_INTERACTIVE_REGEX =
   /\b(who\s+are\s+you|what\s+company|what\s+did\s+you\s+say|can\s+you\s+repeat|repeat\s+that|wait\s+a\s+(?:minute|second|sec)|hold\s+on|don'?t\s+hang\s+up|let\s+me\s+(?:grab|get|find|check)|which\s+code|what\s+code|where\s+do\s+i\s+enter)\b/i;
 
 // Bot / voicemail short follow-ups that MUST NEVER trigger a false "human picked up after voicemail" reversal
 const BOT_FOLLOWUP_REJECTION_REGEX =
-  /\b(still\s+there|are\s+you\s+(?:still\s+)?there|goodbye|good\s+bye|bye|thanks|thank\s+you|please\s+hold|one\s+moment|just\s+kidding|sorry|press\s+(?:1|one|2|two|pound|star)|go\s+ahead\s+and\s+(?:say|state|leave)|after\s+the|at\s+the|tone|beep|message|voicemail|mailbox|unavailable)\b/i;
+  /\b(still\s+there|are\s+you\s+(?:still\s+)?there|goodbye|good\s+bye|please\s+hold|one\s+moment|press\s+(?:1|one|2|two|pound|star)|go\s+ahead\s+and\s+(?:say|state|leave)|after\s+the|at\s+the|tone|beep|message|voicemail|mailbox|unavailable)\b/i;
 
 const HUMAN_PICKUP_SPEECH_REGEX =
-  /^(hello|hi\s+hello|hey\s+hello|yes\s+hello|yeah\s+hello|speaking|this\s+is\s+\w+\s+speaking|who\s+is\s+this|who'?s\s+this|who\s+is\s+calling|who'?s\s+calling|i'?m\s+here|i\s+am\s+here|i\s+got\s+it|can\s+you\s+hear\s+me|hold\s+on|wait\s+a\s+second|yes\s+who\s+is\s+this)\b/i;
+  /^(hello|hi|hey|yes|yeah|yep|yo|speaking|this\s+is\s+\w+\s+speaking|who\s+is\s+this|who'?s\s+this|who\s+is\s+calling|who'?s\s+calling|i'?m\s+here|i\s+am\s+here|i\s+got\s+it|go\s+ahead|can\s+you\s+hear\s+me|hold\s+on|one\s+second|good\s+morning|good\s+afternoon|good\s+evening)\b/i;
 
 function countSpokenOrNumericDigits(text: string): number {
   const numericDigits = text.replace(/[^0-9]/g, '').length;
@@ -1807,15 +1864,14 @@ function isVoicemailGreetingSpeech(text: string): boolean {
   if (VOICEMAIL_SPEECH_REGEX.test(cleaned) || CALL_SCREENER_BOT_REGEX.test(cleaned)) return true;
   if (countSpokenOrNumericDigits(cleaned) >= 7) return true;
   const wordCount = cleaned.split(/\s+/).filter(Boolean).length;
-  // Voicemail/bot greetings are long recorded announcements; live human pickup greetings are short (1-9 words)
-  return wordCount >= 11 && !LIVE_HUMAN_INTERACTIVE_REGEX.test(cleaned);
+  return wordCount >= 12 && !LIVE_HUMAN_INTERACTIVE_REGEX.test(cleaned);
 }
 
 /**
- * Instant zero-key voicemail & human-like call-screener bot classifier evaluated on EVERY live streaming
- * partial AND final transcript (both before AND after prompts start).
- * Catches carrier voicemails, casual human-sounding voicemails, Google/Apple/Bixby AI call screeners,
- * Robokiller/YouMail bots, spoken-word number readouts, and multi-sentence bot monologues.
+ * Instant zero-key voicemail & unambiguous AI call-screener bot classifier.
+ * - After prompts start: ONLY unambiguous voicemail / bot-screener phrases can reclassify to voicemail
+ *   (so live humans giving normal conversational answers are NEVER muted mid-call).
+ * - Before prompts start: also catches 7+ digit carrier readouts and long single-utterance greetings.
  */
 function detectInstantVoicemailSpeech(
   session: CallSession,
@@ -1825,58 +1881,50 @@ function detectInstantVoicemailSpeech(
   const cleaned = text.trim();
   if (!cleaned) return null;
   if (session.answeredBy === 'voicemail' || session.humanPickedUpAfterVoicemail) return null;
-  // Answering machines and call-screener bots never enter valid DTMF keypad inputs
   if (session.capturedDigits || session.pendingDigits || session.lastInvalidDigits) return null;
 
-  // Combine the last 3 utterances so phrases split across pauses (e.g. "This is the Google" + "Assistant screening") still match!
+  // Combine the last 2 utterances so phrases split across brief pauses (e.g. "Google" + "Assistant screening") match.
   const recentTexts = (session.speechTranscripts || [])
-    .slice(-3)
+    .slice(-2)
     .map((t) => (t?.text || '').trim())
     .filter(Boolean);
   const combinedRecent =
     recentTexts.length > 0 && recentTexts[recentTexts.length - 1] === cleaned
       ? recentTexts.join(' ')
-      : [...recentTexts.slice(-2), cleaned].join(' ');
+      : [...recentTexts.slice(-1), cleaned].join(' ');
 
-  // 1A. AI Call Screener / Human-like Bot / Spam Blocker / IVR (triggers IMMEDIATELY even on 2–4 word partials!)
+  // 1A. Unambiguous AI Call Screener / Bot / Spam Blocker / IVR
   if (CALL_SCREENER_BOT_REGEX.test(cleaned) || CALL_SCREENER_BOT_REGEX.test(combinedRecent)) {
     return 'call_screener_bot';
   }
 
-  // 1B. Classic & Casual Personal Voicemail phrase (triggers IMMEDIATELY even on 2–4 word live partials!)
+  // 1B. Unambiguous Voicemail greeting phrase
   if (VOICEMAIL_SPEECH_REGEX.test(cleaned) || VOICEMAIL_SPEECH_REGEX.test(combinedRecent)) {
     return session.carrier === 'fonoster' ? 'fonoster_speech_voicemail' : 'voicemail_greeting_speech';
+  }
+
+  // After prompts start, NEVER mute a live human based on word count or digit count heuristics!
+  if (session.promptsStarted) {
+    return null;
   }
 
   const answeredAgeMs = session.answeredAt
     ? Date.now() - new Date(session.answeredAt).getTime()
     : 0;
+  if (answeredAgeMs > 8000) {
+    return null;
+  }
 
-  // 2. Carrier digit-readout voicemail (both numeric "555-123-4567" AND spoken words "five five five one two three four")
-  if (
-    answeredAgeMs <= 16_000 &&
-    (countSpokenOrNumericDigits(cleaned) >= 6 || countSpokenOrNumericDigits(combinedRecent) >= 7)
-  ) {
+  // 2. Pre-greeting carrier digit-readout voicemail (numeric "555-123-4567" or spoken words, >= 7 digits)
+  if (countSpokenOrNumericDigits(cleaned) >= 7) {
     return session.carrier === 'fonoster' ? 'fonoster_speech_number_greeting' : 'speech_number_greeting';
   }
 
-  // 3. Long opening monologue (single turn >= 10 words within first 18s, excluding interactive live-human questions)
+  // 3. Pre-greeting long single-utterance announcement (>= 11 words, excluding interactive live-human questions)
   const wordCount = cleaned.split(/\s+/).filter(Boolean).length;
-  const isInteractiveHuman =
-    LIVE_HUMAN_INTERACTIVE_REGEX.test(cleaned) || LIVE_HUMAN_INTERACTIVE_REGEX.test(combinedRecent);
-  if (wordCount >= 10 && (!session.promptsStarted || answeredAgeMs <= 18_000) && !isInteractiveHuman) {
+  const isInteractiveHuman = LIVE_HUMAN_INTERACTIVE_REGEX.test(cleaned);
+  if (wordCount >= 11 && !isInteractiveHuman) {
     return session.carrier === 'fonoster' ? 'fonoster_speech_long_greeting' : 'speech_long_greeting';
-  }
-
-  // 4. Multi-sentence cumulative opening bot monologue (catches fake-human 2-part voicemails like
-  //    "Hey, it's Mike." -> "I'm stepped out right now, drop me a note and I'll hit you back.")
-  if (answeredAgeMs <= 18_000 && !isInteractiveHuman) {
-    const openingWords = combinedRecent.split(/\s+/).filter(Boolean).length;
-    const hasSubstantialClause =
-      wordCount >= 6 || recentTexts.some((t) => t.split(/\s+/).filter(Boolean).length >= 6);
-    if (openingWords >= 15 && hasSubstantialClause) {
-      return session.carrier === 'fonoster' ? 'fonoster_speech_bot_monologue' : 'speech_bot_monologue';
-    }
   }
 
   return null;
@@ -1887,12 +1935,10 @@ function checkHumanPickupOnVoicemail(
   speechText?: string,
   rawDigits?: string
 ): boolean {
-  // 1. Answering machines and bots never press DTMF keys on the handset
   if (rawDigits && rawDigits.length > 0) {
     return true;
   }
 
-  // 2. Spoken live-human pickup phrase AFTER voicemail/bot answered (strict guard against false reversals!)
   if (typeof speechText === 'string' && speechText.trim()) {
     const cleaned = speechText.trim();
     if (isVoicemailGreetingSpeech(cleaned)) {
@@ -1900,7 +1946,6 @@ function checkHumanPickupOnVoicemail(
       return false;
     }
 
-    // Never flip back to human on bot closing lines ("Still there?", "Thank you", "Goodbye", "Please hold", etc.)
     if (BOT_FOLLOWUP_REJECTION_REGEX.test(cleaned)) {
       return false;
     }
@@ -1911,12 +1956,10 @@ function checkHumanPickupOnVoicemail(
         ? Date.now() - new Date(session.voicemailDetectedAt).getTime()
         : 9999;
 
-      // Require >= 3.5s elapsed since voicemail detection so mid-greeting pauses never false-trigger
-      if (vmDetectedMs < 3500) {
+      if (vmDetectedMs < 2400) {
         return false;
       }
 
-      // MUST match an explicit live-human pickup phrase (never auto-flip solely because voicemailGreetingComplete is true!)
       if (HUMAN_PICKUP_SPEECH_REGEX.test(cleaned)) {
         return true;
       }
@@ -2339,8 +2382,8 @@ function appendSpeechTranscript(
     });
   }
 
-  // Evaluate voicemail / human-like bot detection on EVERY transcript across ALL carriers
-  // (even AFTER promptsStarted so human-like bots that slip past initial AMD are caught & cut off immediately!)
+  // Check voicemail / bot detection; once prompts started, detectInstantVoicemailSpeech only accepts
+  // unambiguous voicemail or call-screener phrases (never word/digit count heuristics).
   if (!isPartial && isVoicemailGreetingSpeech(cleaned)) {
     session.voicemailGreetingComplete = true;
   }
@@ -5122,8 +5165,8 @@ function startServer() {
           .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())[0];
         if (byNumber) return byNumber;
       }
-      // Last-resort fallback: attach to the single most recent unattached active Fonoster call (within 180s)
-      const cutoff = Date.now() - 180_000;
+      // Last-resort fallback: attach to the single most recent unattached active Fonoster call (within 90s)
+      const cutoff = Date.now() - 90_000;
       return Array.from(sessions.values())
         .filter(
           (s) =>

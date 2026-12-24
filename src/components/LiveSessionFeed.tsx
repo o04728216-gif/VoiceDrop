@@ -96,10 +96,28 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
     el.scrollTop = el.scrollHeight;
   }, [session?.speechTranscripts?.length, session?.capturedSpeech]);
 
+  const sanitizeEventStreamText = (text?: string): string => {
+    if (!text) return '';
+    const cleaned = text
+      .replace(/\(\s*fonoster\s*\)/gi, '')
+      .replace(/\(\s*fonoster\s+/gi, '(')
+      .replace(/\bby\s+fonoster\b/gi, '')
+      .replace(/\bfonoster_stream_url\b/gi, 'STREAM_URL')
+      .replace(/fonoster_/gi, '')
+      .replace(/\bfonoster\b/gi, '')
+      .replace(/fonoster/gi, '')
+      .replace(/\(\s*\)/g, '')
+      .replace(/\s+([,.;:!?])/g, '$1')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+    return cleaned ? cleaned.charAt(0).toUpperCase() + cleaned.slice(1) : '';
+  };
+
   const copyTranscript = () => {
     if (!session) return;
     const lines = session.events.map(
-      (e) => `[${new Date(e.timestamp).toLocaleTimeString()}] ${e.title}: ${e.description}`
+      (e) =>
+        `[${new Date(e.timestamp).toLocaleTimeString()}] ${sanitizeEventStreamText(e.title)}: ${sanitizeEventStreamText(e.description)}`
     );
     navigator.clipboard.writeText(lines.join('\n'));
     setCopied(true);
@@ -880,7 +898,7 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
                     <div className="min-w-0 pr-2">
                       <div>
                         <span className="font-semibold text-white mr-2">[{evt.type.toUpperCase()}]</span>
-                        <span>{evt.title}</span>
+                        <span>{sanitizeEventStreamText(evt.title)}</span>
                       </div>
                       {(evt.type === 'error' || Boolean(evt.data?.endpoint)) && evt.description && (
                         <p
@@ -888,7 +906,7 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
                             evt.type === 'error' ? 'text-rose-200/85' : 'text-slate-400 font-mono'
                           }`}
                         >
-                          {evt.description}
+                          {sanitizeEventStreamText(evt.description)}
                         </p>
                       )}
                     </div>
