@@ -19,6 +19,11 @@ import {
   Voicemail,
   UserCheck,
   Mic,
+  MicOff,
+  Headphones,
+  VolumeX,
+  Music,
+  Square,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { CallSession, CallStatus } from '../types/telephony';
@@ -35,11 +40,19 @@ interface LiveSessionFeedProps {
       | 'approve'
       | 'reject'
       | 'hold'
+      | 'stop_hold_music'
       | 'incorrect_prompt'
       | 'custom_cue'
       | 'start_human_greeting',
     customMessage?: string
   ) => Promise<any>;
+  canUseTwoWayLiveAudio?: boolean;
+  listenLiveActive?: boolean;
+  liveMicActive?: boolean;
+  liveMicLevel?: number;
+  liveAudioError?: string | null;
+  onToggleListenLive?: () => void;
+  onToggleLiveMic?: () => void;
 }
 
 export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
@@ -47,6 +60,13 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
   onEndCall,
   onOpenSimulator,
   onOperatorAction,
+  canUseTwoWayLiveAudio = false,
+  listenLiveActive = false,
+  liveMicActive = false,
+  liveMicLevel = 0,
+  liveAudioError = null,
+  onToggleListenLive,
+  onToggleLiveMic,
 }) => {
   const [copied, setCopied] = useState(false);
   const [showTwimlModal, setShowTwimlModal] = useState(false);
@@ -95,6 +115,47 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
     if (!el) return;
     el.scrollTop = el.scrollHeight;
   }, [session?.speechTranscripts?.length, session?.capturedSpeech]);
+
+  const handleToggleListenLive = () => {
+    onToggleListenLive?.();
+  };
+
+  const handleToggleLiveMic = () => {
+    onToggleLiveMic?.();
+  };
+
+  const [isPreviewingHoldMusic, setIsPreviewingHoldMusic] = useState(false);
+  const holdPreviewRef = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (holdPreviewRef.current) {
+        holdPreviewRef.current.pause();
+        holdPreviewRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleToggleHoldMusicPreview = () => {
+    if (isPreviewingHoldMusic) {
+      holdPreviewRef.current?.pause();
+      if (holdPreviewRef.current) holdPreviewRef.current.currentTime = 0;
+      setIsPreviewingHoldMusic(false);
+      return;
+    }
+    if (!holdPreviewRef.current) {
+      const audio = new Audio('/api/hold-music/preview');
+      audio.loop = true;
+      audio.volume = 0.65;
+      audio.onended = () => setIsPreviewingHoldMusic(false);
+      audio.onerror = () => setIsPreviewingHoldMusic(false);
+      holdPreviewRef.current = audio;
+    }
+    void holdPreviewRef.current
+      .play()
+      .then(() => setIsPreviewingHoldMusic(true))
+      .catch(() => setIsPreviewingHoldMusic(false));
+  };
 
   const sanitizeEventStreamText = (text?: string): string => {
     if (!text) return '';
@@ -610,6 +671,109 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
             </div>
           )}
 
+          {/* REAL-TIME 2-WAY LIVE AUDIO BRIDGE (LISTEN LIVE + SEND MY MICROPHONE) */}
+          {canUseTwoWayLiveAudio && (
+            <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Headphones
+                    className={`w-4 h-4 ${
+                      listenLiveActive || liveMicActive ? 'text-emerald-400' : 'text-indigo-400'
+                    }`}
+                  />
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                    Two-Way Live Audio (Listen &amp; Talk)
+                  </h4>
+                </div>
+                <span className="text-[10px] font-mono text-slate-400">
+                  {liveMicActive
+                    ? 'Mic Live • Prompts Paused'
+                    : listenLiveActive
+                    ? 'Listening in Real Time'
+                    : 'Real-Time Bridge Ready'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleToggleListenLive}
+                  className={`py-2.5 px-3.5 rounded-lg border text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-[0.98] ${
+                    listenLiveActive
+                      ? 'bg-emerald-600/20 hover:bg-emerald-600/30 border-emerald-500/60 text-emerald-300'
+                      : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-200'
+                  }`}
+                >
+                  {listenLiveActive ? (
+                    <>
+                      <Volume2 className="w-4 h-4 text-emerald-400" />
+                      <span>Listening Live (Mute Speakers)</span>
+                    </>
+                  ) : (
+                    <>
+                      <VolumeX className="w-4 h-4 text-slate-400" />
+                      <span>Listen Live</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleToggleLiveMic()}
+                  disabled={isVoicemailMuted}
+                  className={`py-2.5 px-3.5 rounded-lg border text-xs font-bold flex items-center justify-center gap-2 transition-all ${
+                    isVoicemailMuted
+                      ? 'bg-slate-900/40 border-slate-800 text-slate-600 cursor-not-allowed'
+                      : liveMicActive
+                      ? 'bg-rose-600 hover:bg-rose-500 border-rose-400 text-white cursor-pointer active:scale-[0.98]'
+                      : 'bg-indigo-600 hover:bg-indigo-500 border-indigo-400/60 text-white cursor-pointer active:scale-[0.98]'
+                  }`}
+                  title={
+                    isVoicemailMuted
+                      ? 'Voicemail detected — mic unlocks when a human picks up'
+                      : 'Manually streams your microphone directly into the live call (does not auto-enable Listen Live)'
+                  }
+                >
+                  {liveMicActive ? (
+                    <>
+                      <MicOff className="w-4 h-4" />
+                      <span>Stop Mic (Mute Yourself)</span>
+                    </>
+                  ) : (
+                    <>
+                      <Mic className="w-4 h-4" />
+                      <span>Talk Live (Send My Mic)</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              {liveMicActive && (
+                <div className="flex items-center gap-2.5 pt-0.5">
+                  <span className="inline-flex items-center gap-1.5 text-[10px] font-mono font-bold text-rose-400 uppercase tracking-wider shrink-0">
+                    <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping"></span>
+                    On Air
+                  </span>
+                  <div className="flex-1 h-2 bg-slate-900 border border-slate-800 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-emerald-400 transition-[width] duration-75"
+                      style={{ width: `${Math.max(4, Math.round(liveMicLevel * 100))}%` }}
+                    />
+                  </div>
+                  <span className="text-[10px] font-mono text-slate-400 tabular-nums shrink-0">
+                    {Math.round(liveMicLevel * 100)}%
+                  </span>
+                </div>
+              )}
+
+              {liveAudioError && (
+                <p className="text-[11px] text-rose-300 bg-rose-950/40 border border-rose-900/60 rounded-lg px-2.5 py-1.5">
+                  {liveAudioError}
+                </p>
+              )}
+            </div>
+          )}
+
           {/* LIVE CALL AUDIO INFLUENCER & CANNED SPEECH TRIGGERS */}
           {isCallActive && (
             <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
@@ -620,7 +784,9 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
                     Influence Call Audio (Canned Speech Triggers)
                   </h4>
                 </div>
-                <span className="text-[10px] text-slate-500 font-mono">Real-time TTS triggers</span>
+                <span className="text-[10px] text-slate-500 font-mono">
+                  {liveMicActive ? 'Paused while Mic is Live' : 'Real-time TTS triggers'}
+                </span>
               </div>
 
               {isVoicemailMuted && (
@@ -635,27 +801,25 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <button
                   type="button"
-                  disabled={!hasInputtedCode || isVoicemailMuted}
+                  disabled={isVoicemailMuted}
                   onClick={() => onOperatorAction?.('hold')}
                   className={`py-2 px-3 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 transition-all ${
-                    hasInputtedCode && !isVoicemailMuted
+                    !isVoicemailMuted
                       ? 'bg-slate-900 hover:bg-slate-800 border-amber-500/40 text-amber-300 cursor-pointer active:scale-[0.98]'
                       : 'bg-slate-900/40 border-slate-800 text-slate-600 cursor-not-allowed'
                   }`}
                   title={
                     isVoicemailMuted
                       ? 'Muted while Voicemail Machine is on the line'
-                      : hasInputtedCode
-                      ? "Speaks 'Kindly hold while your information is being processed.'"
-                      : 'Only plays AFTER keypad code is inputted by caller'
+                      : "Speaks 'Kindly hold while your information is being processed.' then fades in soft ambient jazz hold music"
                   }
                 >
                   <PauseCircle
                     className={`w-3.5 h-3.5 ${
-                      hasInputtedCode && !isVoicemailMuted ? 'text-amber-400' : 'text-slate-600'
+                      !isVoicemailMuted ? 'text-amber-400' : 'text-slate-600'
                     }`}
                   />
-                  <span>{hasInputtedCode ? '"Kindly Hold / Please Wait"' : 'Hold (After Code Input)'}</span>
+                  <span>{session.holdMusicActive ? 'Replay Hold + Music' : 'Hold + Soft Music'}</span>
                 </button>
 
                 <button
@@ -699,6 +863,52 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
                   />
                   <span>"Repeat Code Request"</span>
                 </button>
+              </div>
+
+              {/* Built-In Soft Ambient / Smooth Jazz Waiting Music Status Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-900/80 border border-slate-800">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Music
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      session.holdMusicActive ? 'text-emerald-400 animate-pulse' : 'text-slate-400'
+                    }`}
+                  />
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-semibold text-slate-200 truncate">
+                      Soft Ambient Jazz Hold Music
+                    </div>
+                    <div className="text-[10px] text-slate-400 truncate">
+                      {session.holdMusicActive
+                        ? 'Playing now — stops automatically on any prompt or Talk Live'
+                        : 'Plays only after "Kindly hold..." or when Hold is clicked'}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleToggleHoldMusicPreview}
+                    className={`px-2.5 py-1 rounded-md border text-[10px] font-semibold transition-colors cursor-pointer ${
+                      isPreviewingHoldMusic
+                        ? 'bg-indigo-600/25 border-indigo-500/60 text-indigo-200'
+                        : 'bg-slate-950 hover:bg-slate-800 border-slate-700 text-slate-300'
+                    }`}
+                    title="Audition the built-in soft ambient jazz hold track in your browser"
+                  >
+                    {isPreviewingHoldMusic ? 'Stop Preview' : 'Preview'}
+                  </button>
+                  {session.holdMusicActive && (
+                    <button
+                      type="button"
+                      onClick={() => onOperatorAction?.('stop_hold_music')}
+                      className="px-2.5 py-1 rounded-md bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/50 text-rose-200 text-[10px] font-semibold flex items-center gap-1 transition-colors cursor-pointer"
+                      title="Stop waiting music immediately without speaking a prompt"
+                    >
+                      <Square className="w-2.5 h-2.5 fill-current" />
+                      <span>Stop Music</span>
+                    </button>
+                  )}
+                </div>
               </div>
 
               {/* Custom Spoken Text Broadcaster ("Say to Caller Now") */}

@@ -13,13 +13,28 @@ import {
   fetchFonosterRecording,
   getActiveFonosterState,
   hangupFonosterCall,
+  injectOperatorAudioFrame,
   muteFonosterForVoicemail,
   sayOnFonosterCall,
+  setFonosterLiveMicActive,
+  startFonosterHoldMusic,
+  stopFonosterHoldMusic,
   stopFonosterPlayback,
   verifyFonosterConnection,
   type FonosterCredentials,
   type FonosterSessionState,
 } from './server/fonoster.ts';
+import { getHoldMusicPreviewWav } from './server/holdMusic.ts';
+import {
+  endSimulatedCall,
+  ensureSimulatedCallState,
+  sayOnSimulatedCall,
+  setSimulatedLiveMicActive,
+  startSimulatedHoldMusic,
+  stopSimulatedHoldMusic,
+  stopSimulatedPlayback,
+} from './server/simulatorBridge.ts';
+import { attachAudioMonitorServer } from './server/audioMonitor.ts';
 import { warmTtsCache } from './server/tts.ts';
 import { warmSttEngine } from './server/stt.ts';
 
@@ -192,6 +207,7 @@ export interface CallSession {
   submittedViaPound?: boolean;
   operatorDecision?: 'pending' | 'approved' | 'rejected';
   activeCue?: { text: string; timestamp: string };
+  holdMusicActive?: boolean;
   lastInvalidDigits?: string;
   voice: string;
   inputMode: 'dtmf' | 'speech' | 'dtmf speech';
@@ -503,6 +519,47 @@ app.get('/api/config', (req: Request, res: Response) => {
     deviceIsolated: true,
   });
 });
+
+// Audition the exact built-in soft ambient / smooth jazz hold music track in the browser
+app.get('/api/hold-music/preview', (_req: Request, res: Response) => {
+  try {
+    const wav = getHoldMusicPreviewWav();
+    res.setHeader('Content-Type', 'audio/wav');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.setHeader('Content-Length', String(wav.length));
+    res.send(wav);
+  } catch (err) {
+    console.error('[Hold Music] Failed generating preview WAV:', err);
+    res.status(500).json({ error: 'Failed to generate hold music preview.' });
+  }
+});
+
+function launchHoldMusicWithTelemetry(session: CallSession): void {
+  const onStateChange = (active: boolean) => {
+    session.holdMusicActive = active;
+    if (active) {
+      addSessionEvent(session, {
+        type: 'playback',
+        title: 'Soft Ambient Jazz Hold Music Playing',
+        description: 'Looping gently while waiting — stops automatically on any prompt, Talk Live, or Hang Up.',
+        data: { holdMusic: true },
+      });
+    } else {
+      broadcastEvent(session.id, 'session-update', session);
+    }
+  };
+
+  if (session.isSimulated) {
+    ensureSimulatedCallState(session.id, session.voice);
+    void startSimulatedHoldMusic(session.id, { breathPauseMs: 320, onStateChange });
+    return;
+  }
+
+  void startFonosterHoldMusic(session.id, {
+    breathPauseMs: 320,
+    onStateChange,
+  });
+}
 
 // Server-Sent Events stream for real-time call telemetry (device-scoped)
 app.get('/api/call/events/:callId', (req: Request, res: Response) => {
@@ -2450,7 +2507,7 @@ async function transcodeToCompactHdMp3(
         tmpInput,
         '-vn',
         '-af',
-        'highpass=f=80,lowpass=f=11000,equalizer=f=2800:t=q:w=1.2:g=2.5,dynaudnorm=f=150:g=11,silenceremove=start_periods=1:start_silence=0.35:start_threshold=-52dB',
+        'highpass=f=85,lowpass=f=7600,equalizer=f=2600:t=q:w=1.2:g=2.0,dynaudnorm=f=200:g=15:m=8,silenceremove=start_periods=1:start_silence=0.35:start_threshold=-55dB',
         '-ar',
         '24000',
         '-ac',
@@ -2458,17 +2515,17 @@ async function transcodeToCompactHdMp3(
         '-c:a',
         'libmp3lame',
         '-b:a',
-        '28k',
+        '48k',
         tmpOutput,
       ],
-      { timeout: 12000 }
+      { timeout: 20000 }
     );
 
     if (fs.existsSync(tmpOutput) && fs.statSync(tmpOutput).size > 0) {
       fs.renameSync(tmpOutput, outMp3Path);
       const bytes = fs.statSync(outMp3Path).size;
-      // 28 kbps = 3500 bytes/sec
-      const estDuration = Math.max(1, Math.round(bytes / 3500));
+      // 48 kbps = 6000 bytes/sec
+      const estDuration = Math.max(1, Math.round(bytes / 6000));
       return { ok: true, durationSec: estDuration };
     }
     return { ok: false };
@@ -4453,15 +4510,9 @@ app.post('/api/call/operator-action', async (req: Request, res: Response) => {
       break;
 
     case 'hold': {
-      const hasInputtedCode = Boolean(
-        session.pendingDigits ||
-          session.capturedDigits ||
-          session.lastInvalidDigits ||
-          session.status === 'awaiting-operator'
-      );
-      if (!hasInputtedCode) {
+      if (session.answeredBy === 'voicemail' && !session.humanPickedUpAfterVoicemail) {
         return res.status(400).json({
-          error: 'Hold message can only be played after the recipient has inputted their keypad code.',
+          error: 'Voicemail machine is on the line. Hold music is muted until a live human picks up.',
         });
       }
       const holdText = customMessage || session.holdMessage || 'Kindly hold while your information is being processed.';
@@ -4469,10 +4520,26 @@ app.post('/api/call/operator-action', async (req: Request, res: Response) => {
       addSessionEvent(session, {
         type: 'playback',
         title: 'Operator Triggered: "Kindly Hold / Please Wait"',
-        description: `Prompting recipient: "${holdText}"`,
+        description: `Prompting recipient: "${holdText}" — soft ambient jazz music follows automatically.`,
         data: { cue: holdText },
       });
       break;
+    }
+
+    case 'stop_hold_music': {
+      const stopped = session.isSimulated
+        ? stopSimulatedHoldMusic(session.id)
+        : stopFonosterHoldMusic(session.id);
+      if (session.holdMusicActive || stopped) {
+        session.holdMusicActive = false;
+        addSessionEvent(session, {
+          type: 'system',
+          title: 'Hold Music Stopped',
+          description: 'Operator manually stopped the ambient jazz waiting music.',
+          data: { holdMusic: false },
+        });
+      }
+      return res.json({ success: true, session });
     }
 
     case 'incorrect_prompt': {
@@ -4601,11 +4668,55 @@ app.post('/api/call/operator-action', async (req: Request, res: Response) => {
       } else if (isCueAction && session.activeCue) {
         const cueText = session.activeCue.text;
         session.activeCue = undefined;
-        void sayOnFonosterCall(session.id, cueText, {
-          interruptible: true,
-          preempt: true,
-        });
+        void (async () => {
+          const spoken = await sayOnFonosterCall(session.id, cueText, {
+            interruptible: true,
+            preempt: true,
+          });
+          if (action === 'hold' && spoken) {
+            launchHoldMusicWithTelemetry(session);
+          }
+        })();
       }
+    }
+  }
+
+  // Live Simulator VoiceStream direct command execution (identical parity with live calls!)
+  if (session.isSimulated) {
+    ensureSimulatedCallState(session.id, session.voice);
+    if (action === 'approve') {
+      const confMsg =
+        session.successMessage ||
+        'Thank you. Your code has been verified successfully. Goodbye.';
+      session.holdMusicActive = false;
+      void (async () => {
+        await sayOnSimulatedCall(session.id, confMsg, { preempt: true });
+        endSimulatedCall(session.id);
+      })();
+    } else if (action === 'reject') {
+      session.operatorDecision = undefined;
+      session.holdMusicActive = false;
+      const retryMsg =
+        session.invalidMessage ||
+        'That code is incorrect. Please re-enter your code now, followed by the pound sign.';
+      void sayOnSimulatedCall(session.id, retryMsg, { preempt: true });
+    } else if (action === 'start_human_greeting') {
+      session.holdMusicActive = false;
+      void (async () => {
+        const gOk = await sayOnSimulatedCall(session.id, session.introGreeting, { preempt: true });
+        if (gOk && session.script) {
+          await sayOnSimulatedCall(session.id, session.script, { preempt: false });
+        }
+      })();
+    } else if (isCueAction && session.activeCue) {
+      const cueText = session.activeCue.text;
+      session.holdMusicActive = false;
+      void (async () => {
+        const spoken = await sayOnSimulatedCall(session.id, cueText, { preempt: true });
+        if (action === 'hold' && spoken) {
+          launchHoldMusicWithTelemetry(session);
+        }
+      })();
     }
   }
 
@@ -4654,9 +4765,19 @@ app.post('/api/call/simulate-event', async (req: Request, res: Response) => {
         title: `Listening for ${session.numDigits}-Digit Code & Live Voice`,
         description: `Prompting: "${session.script}" (${session.verificationMode === 'manual' ? 'Manual Operator Decision' : 'Auto Match'})`,
       });
+      ensureSimulatedCallState(session.id, session.voice);
+      void (async () => {
+        const gOk = await sayOnSimulatedCall(session.id, session.introGreeting, { preempt: true });
+        if (gOk && session.script) {
+          await sayOnSimulatedCall(session.id, session.script, { preempt: false });
+        }
+      })();
       break;
 
     case 'voicemail': {
+      ensureSimulatedCallState(session.id, session.voice);
+      stopSimulatedPlayback(session.id);
+      session.holdMusicActive = false;
       session.status = 'in-progress';
       session.answeredAt = new Date().toISOString();
       session.voicemailDetectedAt = session.answeredAt;
@@ -4673,12 +4794,46 @@ app.post('/api/call/simulate-event', async (req: Request, res: Response) => {
         'Voicemail Greeting'
       );
       session.voicemailGreetingComplete = true;
-      if (!session.autoHangupOnVoicemail) {
+      if (session.autoHangupOnVoicemail) {
+        endSimulatedCall(session.id);
+      } else {
         session.status = 'collecting-input';
         addSessionEvent(session, {
           type: 'gather',
           title: 'Silent Listening Active on Voicemail (Prompts Muted)',
           description: 'Listening for voice/DTMF & recording from call start. Will play pickup greeting immediately if a human takes the phone.',
+        });
+      }
+      break;
+    }
+
+    case 'screener': {
+      ensureSimulatedCallState(session.id, session.voice);
+      stopSimulatedPlayback(session.id);
+      session.holdMusicActive = false;
+      session.status = 'in-progress';
+      session.answeredAt = new Date().toISOString();
+      session.voicemailDetectedAt = session.answeredAt;
+      session.promptsStarted = false;
+      if (session.recordCall !== false) {
+        session.recordingStatus = 'recording';
+      }
+      await applyAmdResult(session, 'voicemail', 'simulator_call_screener_bot');
+      appendSpeechTranscript(
+        session,
+        'Hi, the person you are calling is using a screening service. Please state your name and reason for calling.',
+        0.96,
+        'Automated Call Screener'
+      );
+      session.voicemailGreetingComplete = true;
+      if (session.autoHangupOnVoicemail) {
+        endSimulatedCall(session.id);
+      } else {
+        session.status = 'collecting-input';
+        addSessionEvent(session, {
+          type: 'gather',
+          title: 'Call Screener Bot Muted (Zero Prompts Sent)',
+          description: 'Automated screener intercepted silently. Will wake up immediately if a live human answers.',
         });
       }
       break;
@@ -4702,6 +4857,13 @@ app.post('/api/call/simulate-event', async (req: Request, res: Response) => {
         title: `Listening for ${session.numDigits}-Digit Code & Live Voice`,
         description: `Prompting live human: "${session.script}"`,
       });
+      ensureSimulatedCallState(session.id, session.voice);
+      void (async () => {
+        const gOk = await sayOnSimulatedCall(session.id, session.introGreeting, { preempt: true });
+        if (gOk && session.script) {
+          await sayOnSimulatedCall(session.id, session.script, { preempt: false });
+        }
+      })();
       break;
     }
 
@@ -4794,12 +4956,21 @@ app.post('/api/call/simulate-event', async (req: Request, res: Response) => {
             data: { digits: enteredCode, digitLength: enteredCode.length, submittedViaPound: viaPound, verificationMode: 'manual' },
           });
 
+          const simHoldMsg = session.holdMessage || 'Kindly hold while your information is being processed.';
+          ensureSimulatedCallState(session.id, session.voice);
+          void (async () => {
+            const spoken = await sayOnSimulatedCall(session.id, simHoldMsg, { preempt: true });
+            if (spoken) {
+              launchHoldMusicWithTelemetry(session);
+            }
+          })();
+
           return res.json({
             success: true,
             session,
             codeStatus: 'awaiting_operator',
             pendingDigits: enteredCode,
-            message: session.holdMessage || 'Kindly hold while your information is being processed.',
+            message: simHoldMsg,
           });
         }
 
@@ -4814,12 +4985,16 @@ app.post('/api/call/simulate-event', async (req: Request, res: Response) => {
           const maxAttempts = session.maxAttempts || 3;
 
           if (session.attempts < maxAttempts) {
+            const invalidMsg = session.invalidMessage || 'That code is incorrect. Please re-enter your code now, followed by the pound sign.';
             addSessionEvent(session, {
               type: 'error',
               title: `Invalid Code Entered (Attempt ${session.attempts}/${maxAttempts}): [${enteredCode}]`,
               description: `Entered code "${enteredCode}" does not match expected "${session.expectedCode}". Prompting recipient to try again.`,
               data: { entered: enteredCode, expected: session.expectedCode, attempt: session.attempts, maxAttempts },
             });
+            ensureSimulatedCallState(session.id, session.voice);
+            session.holdMusicActive = false;
+            void sayOnSimulatedCall(session.id, invalidMsg, { preempt: true });
 
             return res.json({
               success: true,
@@ -4827,11 +5002,12 @@ app.post('/api/call/simulate-event', async (req: Request, res: Response) => {
               codeStatus: 'invalid',
               attempts: session.attempts,
               maxAttempts,
-              message: session.invalidMessage || 'That code is incorrect. Please re-enter your code now, followed by the pound sign.',
+              message: invalidMsg,
             });
           } else {
             session.status = 'failed';
             session.codeStatus = 'max_exceeded';
+            session.holdMusicActive = false;
             session.completedAt = new Date().toISOString();
 
             addSessionEvent(session, {
@@ -4839,6 +5015,11 @@ app.post('/api/call/simulate-event', async (req: Request, res: Response) => {
               title: 'Verification Failed: Maximum Attempts Exceeded',
               description: `Maximum incorrect code attempts (${session.attempts}) reached. Ending call.`,
             });
+            ensureSimulatedCallState(session.id, session.voice);
+            void (async () => {
+              await sayOnSimulatedCall(session.id, 'Maximum attempts reached. Goodbye.', { preempt: true });
+              endSimulatedCall(session.id);
+            })();
             void finalizeCallRecording(session);
 
             return res.json({
@@ -4851,8 +5032,10 @@ app.post('/api/call/simulate-event', async (req: Request, res: Response) => {
         }
 
         // VALID CODE IN AUTO MODE
+        const okMsg = session.successMessage || 'Thank you. Your code has been verified successfully. Goodbye.';
         session.capturedDigits = enteredCode;
         session.codeStatus = 'valid';
+        session.holdMusicActive = false;
 
         addSessionEvent(session, {
           type: 'dtmf',
@@ -4860,6 +5043,11 @@ app.post('/api/call/simulate-event', async (req: Request, res: Response) => {
           description: `Keypad capture: Correct ${enteredCode.length}-digit code [${enteredCode}] verified! Playing confirmation.`,
           data: { digits: enteredCode, expected: session.expectedCode },
         });
+        ensureSimulatedCallState(session.id, session.voice);
+        void (async () => {
+          await sayOnSimulatedCall(session.id, okMsg, { preempt: true });
+          endSimulatedCall(session.id);
+        })();
 
         setTimeout(() => {
           session.status = 'completed';
@@ -4867,8 +5055,9 @@ app.post('/api/call/simulate-event', async (req: Request, res: Response) => {
           addSessionEvent(session, {
             type: 'call-state',
             title: 'Call Interaction Finalized',
-            description: `Confirmation message played: "${session.successMessage || 'Your code has been verified.'}". Call completed.`,
+            description: `Confirmation message played: "${okMsg}". Call completed.`,
           });
+          endSimulatedCall(session.id);
           void finalizeCallRecording(session);
         }, 1200);
 
@@ -4876,7 +5065,7 @@ app.post('/api/call/simulate-event', async (req: Request, res: Response) => {
           success: true,
           session,
           codeStatus: 'valid',
-          message: session.successMessage || 'Thank you. Your code has been verified successfully. Goodbye.',
+          message: okMsg,
         });
       }
       break;
@@ -4886,7 +5075,9 @@ app.post('/api/call/simulate-event', async (req: Request, res: Response) => {
       session.status = action === 'decline' ? 'busy' : 'completed';
       session.pendingDigits = undefined;
       session.activeCue = undefined;
+      session.holdMusicActive = false;
       session.completedAt = new Date().toISOString();
+      endSimulatedCall(session.id);
       addSessionEvent(session, {
         type: 'call-state',
         title: action === 'decline' ? 'Recipient Declined Call' : 'Call Terminated (Hangup)',
@@ -4926,7 +5117,12 @@ app.post('/api/call/hangup', async (req: Request, res: Response) => {
     description: 'Operator pressed End Call button in web console.',
   });
 
-  await terminateCarrierCall(session, customTwilio, carriersConfig);
+  session.holdMusicActive = false;
+  if (session.isSimulated) {
+    endSimulatedCall(session.id);
+  } else {
+    await terminateCarrierCall(session, customTwilio, carriersConfig);
+  }
   void finalizeCallRecording(session, customTwilio, carriersConfig);
 
   res.json({ success: true, session });
@@ -5138,6 +5334,42 @@ function startServer() {
     }, 1500);
   });
 
+  attachAudioMonitorServer(httpServer, {
+    authorize: (callId, deviceId) => {
+      const s = getSessionById(callId);
+      return Boolean(s && s.deviceId === deviceId && (s.isSimulated || s.carrier === 'fonoster'));
+    },
+    onOperatorAudio: (callId, pcm16kBuffer) => {
+      const s = getSessionById(callId);
+      if (s && !s.isSimulated) {
+        injectOperatorAudioFrame(callId, pcm16kBuffer);
+      }
+    },
+    onMicStateChange: (callId, active) => {
+      const s = getSessionById(callId);
+      if (s?.isSimulated) {
+        ensureSimulatedCallState(callId, s.voice);
+        setSimulatedLiveMicActive(callId, active);
+        if (active && s.holdMusicActive) {
+          s.holdMusicActive = false;
+        }
+      } else {
+        setFonosterLiveMicActive(callId, active);
+      }
+      if (s && !['completed', 'failed', 'busy', 'no-answer'].includes(s.status)) {
+        addSessionEvent(s, {
+          type: 'call-state',
+          title: active
+            ? 'Live Two-Way Mic Active (Speaking Directly to Caller)'
+            : 'Live Two-Way Mic Muted',
+          description: active
+            ? 'Your microphone audio is streaming live into the call. Automated voice prompts & hold music paused.'
+            : 'Microphone stream stopped.',
+        });
+      }
+    },
+  });
+
   attachFonosterVoiceServer(httpServer, {
     resolveSession: ({ callId, callRef, to }) => {
       if (callId) {
@@ -5295,7 +5527,13 @@ function startServer() {
         });
         const holdMsg =
           session.holdMessage || 'Kindly hold while your information is being processed.';
-        await sayOnFonosterCall(session.id, holdMsg, { interruptible: false, preempt: true });
+        const spoken = await sayOnFonosterCall(session.id, holdMsg, {
+          interruptible: false,
+          preempt: true,
+        });
+        if (spoken) {
+          launchHoldMusicWithTelemetry(session);
+        }
         return;
       }
 

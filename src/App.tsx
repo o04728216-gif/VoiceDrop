@@ -80,9 +80,13 @@ export default function App() {
   const [isLoading, setIsLoading] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [deviceLabel, setDeviceLabel] = useState<string>(() => getDeviceShortLabel());
+  const [listenLiveActive, setListenLiveActive] = useState(false);
+  const [liveMicActive, setLiveMicActive] = useState(false);
+  const [liveMicLevel, setLiveMicLevel] = useState(0);
+  const [liveAudioError, setLiveAudioError] = useState<string | null>(null);
 
   const eventSourceRef = useRef<EventSource | null>(null);
-  const liveAudioMonitorRef = useRef<LiveAudioMonitor | null>(null);
+  const liveMonitorRef = useRef<LiveAudioMonitor | null>(null);
   const prevSessionStatusRef = useRef<{ id: string; status: string } | null>(null);
   const soundEnabledRef = useRef(soundEnabled);
   soundEnabledRef.current = soundEnabled;
@@ -91,6 +95,11 @@ export default function App() {
     // Ensure this browser/device has a persistent cryptographic session ID before making API calls
     const currentDeviceId = getDeviceId();
     setDeviceLabel(getDeviceShortLabel(currentDeviceId));
+    // Clear any legacy auto-arm preferences so Listen Live & Talk Live always start OFF
+    try {
+      localStorage.removeItem('voicedrop_listen_live_pref');
+      localStorage.removeItem('voicedrop_talk_live_pref');
+    } catch {}
 
     fetch('/api/config', { headers: getDeviceHeaders() })
       .then((res) => res.json())
@@ -379,41 +388,121 @@ export default function App() {
     return () => timers.forEach((t) => clearTimeout(t));
   }, [activeSession?.id, activeSession?.status, Boolean(activeSession?.recordingUrl)]);
 
-  // Live Operator Audio Monitor ("Audio On") for real-time Fonoster PCM16 16kHz calls
-  useEffect(() => {
-    const shouldMonitorLiveAudio = Boolean(
-      soundEnabled &&
-        activeSession &&
-        !activeSession.isSimulated &&
-        activeSession.carrier === 'fonoster' &&
-        ['in-progress', 'collecting-input', 'awaiting-operator'].includes(activeSession.status)
-    );
+  const canUseTwoWayLiveAudio = Boolean(
+    activeSession &&
+      (activeSession.isSimulated || activeSession.carrier === 'fonoster') &&
+      ['in-progress', 'collecting-input', 'awaiting-operator'].includes(activeSession.status)
+  );
+  const isVoicemailMuted = Boolean(
+    activeSession &&
+      activeSession.answeredBy === 'voicemail' &&
+      !activeSession.humanPickedUpAfterVoicemail
+  );
 
-    if (!shouldMonitorLiveAudio || !activeSession?.id) {
-      if (liveAudioMonitorRef.current) {
-        liveAudioMonitorRef.current.stop();
-        liveAudioMonitorRef.current = null;
+  // Stop & release microphone/speaker cleanly whenever the live call ends or changes
+  useEffect(() => {
+    setLiveAudioError(null);
+    if (!canUseTwoWayLiveAudio) {
+      if (liveMonitorRef.current) {
+        liveMonitorRef.current.stop();
+        liveMonitorRef.current = null;
+      }
+      setListenLiveActive(false);
+      setLiveMicActive(false);
+      setLiveMicLevel(0);
+    }
+  }, [canUseTwoWayLiveAudio, activeSession?.id]);
+
+  // If voicemail is detected while mic is live, release the mic automatically
+  useEffect(() => {
+    if (isVoicemailMuted && liveMicActive) {
+      liveMonitorRef.current?.disableMic();
+    }
+  }, [isVoicemailMuted, liveMicActive]);
+
+  useEffect(() => {
+    return () => {
+      if (liveMonitorRef.current) {
+        liveMonitorRef.current.stop();
+        liveMonitorRef.current = null;
+      }
+    };
+  }, []);
+
+  const ensureLiveMonitor = (): LiveAudioMonitor => {
+    if (!liveMonitorRef.current) {
+      liveMonitorRef.current = new LiveAudioMonitor({
+        onStatusChange: (st) => {
+          setListenLiveActive(st.listening);
+          setLiveMicActive(st.micActive);
+          setLiveAudioError(st.error ?? null);
+        },
+        onMicLevel: (lvl) => {
+          setLiveMicLevel(lvl);
+        },
+        onEnded: () => {
+          setListenLiveActive(false);
+          setLiveMicActive(false);
+          setLiveMicLevel(0);
+        },
+      });
+    }
+    return liveMonitorRef.current;
+  };
+
+  const handleToggleListenLive = () => {
+    setLiveAudioError(null);
+
+    if (!canUseTwoWayLiveAudio || !activeSession?.id) {
+      setLiveAudioError('No live call connected. Click Listen Live after a call answers.');
+      return;
+    }
+
+    if (listenLiveActive) {
+      if (liveMicActive) {
+        ensureLiveMonitor().setListening(false);
+      } else {
+        liveMonitorRef.current?.stop();
+        liveMonitorRef.current = null;
+        setListenLiveActive(false);
       }
       return;
     }
 
-    const monitor = new LiveAudioMonitor();
-    liveAudioMonitorRef.current = monitor;
-    monitor.start(activeSession.id);
+    const monitor = ensureLiveMonitor();
+    monitor.start(activeSession.id, { listen: true });
+    monitor.setListening(true);
+  };
 
-    return () => {
-      monitor.stop();
-      if (liveAudioMonitorRef.current === monitor) {
-        liveAudioMonitorRef.current = null;
+  const handleToggleLiveMic = async () => {
+    setLiveAudioError(null);
+
+    if (!canUseTwoWayLiveAudio || !activeSession?.id) {
+      setLiveAudioError('No live call connected. Click Talk Live after a call answers.');
+      return;
+    }
+
+    if (liveMicActive) {
+      if (listenLiveActive) {
+        liveMonitorRef.current?.disableMic();
+      } else {
+        liveMonitorRef.current?.stop();
+        liveMonitorRef.current = null;
+        setLiveMicActive(false);
+        setLiveMicLevel(0);
       }
-    };
-  }, [
-    activeSession?.id,
-    activeSession?.status,
-    activeSession?.isSimulated,
-    activeSession?.carrier,
-    soundEnabled,
-  ]);
+      return;
+    }
+
+    if (isVoicemailMuted) {
+      setLiveAudioError('Voicemail detected — mic stays muted until a live human picks up.');
+      return;
+    }
+
+    const monitor = ensureLiveMonitor();
+    monitor.start(activeSession.id, { listen: listenLiveActive });
+    await monitor.enableMic();
+  };
 
   const handleLaunchCall = async (params: {
     to: string;
@@ -585,6 +674,7 @@ export default function App() {
       | 'approve'
       | 'reject'
       | 'hold'
+      | 'stop_hold_music'
       | 'incorrect_prompt'
       | 'custom_cue'
       | 'start_human_greeting',
@@ -638,6 +728,14 @@ export default function App() {
         deviceLabel={deviceLabel}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
+        canUseTwoWayLiveAudio={canUseTwoWayLiveAudio}
+        isVoicemailMuted={isVoicemailMuted}
+        listenLiveActive={listenLiveActive}
+        liveMicActive={liveMicActive}
+        liveMicLevel={liveMicLevel}
+        liveAudioError={liveAudioError}
+        onToggleListenLive={handleToggleListenLive}
+        onToggleLiveMic={() => void handleToggleLiveMic()}
       />
 
       {/* Main Content Area */}
@@ -770,6 +868,13 @@ export default function App() {
                       onEndCall={handleEndCall}
                       onOpenSimulator={handleOpenSimulator}
                       onOperatorAction={handleOperatorAction}
+                      canUseTwoWayLiveAudio={canUseTwoWayLiveAudio}
+                      listenLiveActive={listenLiveActive}
+                      liveMicActive={liveMicActive}
+                      liveMicLevel={liveMicLevel}
+                      liveAudioError={liveAudioError}
+                      onToggleListenLive={handleToggleListenLive}
+                      onToggleLiveMic={() => void handleToggleLiveMic()}
                     />
                   </div>
                 )}
@@ -806,6 +911,13 @@ export default function App() {
                       onEndCall={handleEndCall}
                       onOpenSimulator={handleOpenSimulator}
                       onOperatorAction={handleOperatorAction}
+                      canUseTwoWayLiveAudio={canUseTwoWayLiveAudio}
+                      listenLiveActive={listenLiveActive}
+                      liveMicActive={liveMicActive}
+                      liveMicLevel={liveMicLevel}
+                      liveAudioError={liveAudioError}
+                      onToggleListenLive={handleToggleListenLive}
+                      onToggleLiveMic={() => void handleToggleLiveMic()}
                     />
                   </div>
                 )}
@@ -822,6 +934,8 @@ export default function App() {
                     onSimulateEvent={handleSimulateEvent}
                     onRecordingSaved={handleRecordingSaved}
                     soundEnabled={soundEnabled}
+                    listenLiveActive={listenLiveActive}
+                    liveMicActive={liveMicActive}
                     isDocked={true}
                     onToggleDock={() => {
                       setIsPhoneDocked(false);
@@ -870,6 +984,8 @@ export default function App() {
           onSimulateEvent={handleSimulateEvent}
           onRecordingSaved={handleRecordingSaved}
           soundEnabled={soundEnabled}
+          listenLiveActive={listenLiveActive}
+          liveMicActive={liveMicActive}
           isDocked={false}
           onClose={() => setIsPhoneModalOpen(false)}
           onToggleDock={() => {

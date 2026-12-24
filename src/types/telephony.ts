@@ -61,6 +61,7 @@ export interface CallSession {
   submittedViaPound?: boolean;
   operatorDecision?: 'pending' | 'approved' | 'rejected';
   activeCue?: { text: string; timestamp: string };
+  holdMusicActive?: boolean;
   lastInvalidDigits?: string;
   voice: string;
   inputMode: 'dtmf' | 'speech' | 'dtmf speech';

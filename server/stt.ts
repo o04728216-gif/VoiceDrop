@@ -14,56 +14,149 @@ for (let i = 0; i < 256; i++) {
 }
 
 /**
- * Decodes a raw telephony frame (`pcmu` @ 8kHz or `pcm16` @ 8k/16k/24kHz) into
- * mono Float32 samples at 16,000 Hz (native sample rate expected by Moonshine/Whisper & CallRecorder).
+ * Decodes raw telephony bytes (`pcmu` @ 8kHz or `pcm16` @ 8k/16k/24kHz) into mono Float32.
+ */
+function decodeRawToFloat(frame: Buffer, codec: TelephonyCodec): Float32Array {
+  if (!frame || frame.length === 0) return new Float32Array(0);
+  if (codec === 'pcmu') {
+    const out = new Float32Array(frame.length);
+    for (let i = 0; i < frame.length; i++) {
+      out[i] = MULAW_TO_FLOAT32[frame[i]];
+    }
+    return out;
+  }
+  const count = Math.floor(frame.length / 2);
+  const out = new Float32Array(count);
+  for (let i = 0; i < count; i++) {
+    out[i] = frame.readInt16LE(i * 2) / 32768;
+  }
+  return out;
+}
+
+/**
+ * Stateful, click-free telephony decoder & resampler -> 16 kHz mono Float32.
+ * Carries boundary history across every 20ms frame, removes DC offset, uses Catmull-Rom cubic
+ * interpolation for 8kHz->16kHz upsampling, and applies a gentle anti-imaging low-pass filter
+ * so consonants stay sharp and packet boundaries never click or distort.
+ */
+export class StreamingPcm16kResampler {
+  private readonly codec: TelephonyCodec;
+  private readonly srcRate: TelephonyRate;
+
+  // 1-pole DC blocker state
+  private dcPrevIn = 0;
+  private dcPrevOut = 0;
+
+  // Previous boundary samples for seamless cubic interpolation across 20ms packets
+  private prev0 = 0; // n - 3
+  private prev1 = 0; // n - 2
+  private prev2 = 0; // n - 1
+  private initialized = false;
+
+  // Fractional phase accumulator for non-integer ratios (e.g., 24k -> 16k)
+  private fracPos = 0;
+
+  // Gentle 1-pole low-pass filter (~3700 Hz @ 16kHz) to remove 8kHz upsampling images
+  private lpState = 0;
+  private readonly lpAlpha = 0.78;
+
+  constructor(codec: TelephonyCodec, sampleRate: TelephonyRate) {
+    this.codec = codec;
+    this.srcRate = codec === 'pcmu' ? 8000 : sampleRate || 8000;
+  }
+
+  public push(frame: Buffer): Float32Array {
+    const raw = decodeRawToFloat(frame, this.codec);
+    if (raw.length === 0) return raw;
+
+    // 1. Continuous DC-offset removal (eliminates PSTN line bias & low rumble)
+    for (let i = 0; i < raw.length; i++) {
+      const x = raw[i];
+      const y = x - this.dcPrevIn + 0.995 * this.dcPrevOut;
+      this.dcPrevIn = x;
+      this.dcPrevOut = y;
+      raw[i] = y;
+    }
+
+    if (this.srcRate === 16000) {
+      return raw;
+    }
+
+    if (this.srcRate === 8000) {
+      // Pad with 3 carried samples from the previous 20ms frame for seamless cubic interpolation
+      if (!this.initialized) {
+        this.prev0 = raw[0];
+        this.prev1 = raw[0];
+        this.prev2 = raw[0];
+        this.initialized = true;
+      }
+
+      const n = raw.length;
+      const ext = new Float32Array(n + 3);
+      ext[0] = this.prev0;
+      ext[1] = this.prev1;
+      ext[2] = this.prev2;
+      ext.set(raw, 3);
+
+      // Update carry history for the next packet
+      this.prev0 = ext[n];
+      this.prev1 = ext[n + 1];
+      this.prev2 = ext[n + 2];
+
+      // Produce 2 samples per input sample using Catmull-Rom midpoint interpolation
+      const out = new Float32Array(n * 2);
+      for (let i = 0; i < n; i++) {
+        // Current sample is ext[i + 1]; midpoint is between ext[i + 1] and ext[i + 2]
+        const p0 = ext[i];
+        const p1 = ext[i + 1];
+        const p2 = ext[i + 2];
+        const p3 = ext[i + 3];
+        const mid = 0.5625 * (p1 + p2) - 0.0625 * (p0 + p3);
+
+        // Smooth anti-imaging low-pass (~3.7kHz) eliminates harsh stair-step/zipper hiss
+        this.lpState += this.lpAlpha * (p1 - this.lpState);
+        out[i * 2] = this.lpState;
+        this.lpState += this.lpAlpha * (mid - this.lpState);
+        out[i * 2 + 1] = this.lpState;
+      }
+      return out;
+    }
+
+    // General ratio (e.g., 24kHz -> 16kHz) with seamless carry-over
+    if (!this.initialized) {
+      this.prev2 = raw[0];
+      this.initialized = true;
+    }
+    const ext = new Float32Array(raw.length + 1);
+    ext[0] = this.prev2;
+    ext.set(raw, 1);
+    this.prev2 = raw[raw.length - 1];
+
+    const step = this.srcRate / 16000;
+    const outArr: number[] = [];
+    let pos = this.fracPos;
+    while (pos < raw.length) {
+      const idx = Math.floor(pos);
+      const frac = pos - idx;
+      const s0 = ext[idx];
+      const s1 = ext[Math.min(idx + 1, ext.length - 1)];
+      outArr.push(s0 + (s1 - s0) * frac);
+      pos += step;
+    }
+    this.fracPos = pos - raw.length;
+    return outArr.length > 0 ? Float32Array.from(outArr) : new Float32Array(0);
+  }
+}
+
+/**
+ * Stateless helper for one-shot frame decoding (uses cubic upsampling inside the frame).
  */
 export function decodeFrameToFloat16k(
   frame: Buffer,
   codec: TelephonyCodec,
   sampleRate: TelephonyRate
 ): Float32Array {
-  if (!frame || frame.length === 0) return new Float32Array(0);
-
-  let src: Float32Array;
-  if (codec === 'pcmu') {
-    src = new Float32Array(frame.length);
-    for (let i = 0; i < frame.length; i++) {
-      src[i] = MULAW_TO_FLOAT32[frame[i]];
-    }
-    sampleRate = 8000;
-  } else {
-    const count = Math.floor(frame.length / 2);
-    src = new Float32Array(count);
-    for (let i = 0; i < count; i++) {
-      src[i] = frame.readInt16LE(i * 2) / 32768;
-    }
-  }
-
-  if (sampleRate === 16000) return src;
-
-  if (sampleRate === 8000) {
-    const out = new Float32Array(src.length * 2);
-    for (let i = 0; i < src.length; i++) {
-      const s0 = src[i];
-      const s1 = i + 1 < src.length ? src[i + 1] : s0;
-      out[i * 2] = s0;
-      out[i * 2 + 1] = (s0 + s1) * 0.5;
-    }
-    return out;
-  }
-
-  const ratio = sampleRate / 16000;
-  const outLen = Math.max(1, Math.round(src.length / ratio));
-  const out = new Float32Array(outLen);
-  for (let i = 0; i < outLen; i++) {
-    const pos = i * ratio;
-    const idx = Math.floor(pos);
-    const frac = pos - idx;
-    const s0 = src[Math.min(idx, src.length - 1)];
-    const s1 = src[Math.min(idx + 1, src.length - 1)];
-    out[i] = s0 + (s1 - s0) * frac;
-  }
-  return out;
+  return new StreamingPcm16kResampler(codec, sampleRate).push(frame);
 }
 
 // --- Isolated Worker Thread Client (zero main-thread blocking!) ---
@@ -135,7 +228,7 @@ let warmInFlight: Promise<void> | null = null;
 
 /**
  * Pre-warms VoiceDrop's built-in ultra-fast zero-key local ASR engine (Moonshine Tiny ONNX)
- * inside the background worker thread so the recipient's very first word decodes in ~80ms!
+ * inside the background worker thread so the recipient's very first word decodes cleanly!
  */
 export async function warmSttEngine(): Promise<void> {
   if (warmInFlight) return warmInFlight;
@@ -167,14 +260,14 @@ export async function warmSttEngine(): Promise<void> {
 }
 
 /**
- * Transcribes a 16kHz mono Float32 speech segment off the main thread in ~80-250ms using
+ * Transcribes a 16kHz mono Float32 speech segment off the main thread using
  * VoiceDrop's built-in zero-key Moonshine Tiny ONNX worker (with automatic Whisper fallback).
  */
 export async function transcribeTelephonySpeech(
   pcm16kFloat: Float32Array,
   isFinal = true
 ): Promise<{ text: string; engine: string; confidence: number } | null> {
-  if (!pcm16kFloat || pcm16kFloat.length < 2800) return null; // < 175ms
+  if (!pcm16kFloat || pcm16kFloat.length < 3200) return null; // < 200ms
 
   const worker = getOrStartSttWorker();
   if (!worker) return null;
@@ -241,21 +334,23 @@ interface SttJob {
 }
 
 /**
- * Ultra-low-latency Streaming Voice Activity Detector + ~80ms Moonshine Tiny partial/final STT.
- * - Lights up `onSpeechActivity(true)` within ~40ms of the recipient starting to speak
- * - Streams live words starting at ~260ms and updating every ~260ms AS the recipient speaks
- * - Finalizes cleanly on a crisp ~280ms pause — never interrupting active voice prompts!
+ * Smooth, high-accuracy streaming Voice Activity Detector + non-thrashing Moonshine Tiny STT.
+ * - Stateful click-free 16kHz resampling with DC removal & anti-imaging filter
+ * - Dual-threshold Schmitt hysteresis VAD (never cuts off soft consonants mid-word!)
+ * - 300ms pre-roll + 220ms trailing cushion + natural 680ms sentence pause detection
+ * - Single-flight live partials (only schedules when worker is idle so CPU never hangs or lags!)
  */
 export class InboundSpeechTracker {
   private readonly callId: string;
   private readonly codec: TelephonyCodec;
   private readonly sampleRate: TelephonyRate;
+  private readonly resampler: StreamingPcm16kResampler;
   private readonly onSpeechActivity?: (speaking: boolean) => void;
   private readonly onTranscript: InboundSpeechTrackerOptions['onTranscript'];
 
   private readonly preRoll: SpeechChunkEntry[] = [];
   private preRollMs = 0;
-  private readonly maxPreRollMs = 160;
+  private readonly maxPreRollMs = 300;
 
   private speechChunks: SpeechChunkEntry[] = [];
   private isSpeaking = false;
@@ -282,6 +377,7 @@ export class InboundSpeechTracker {
     this.callId = opts.callId;
     this.codec = opts.codec;
     this.sampleRate = opts.sampleRate;
+    this.resampler = new StreamingPcm16kResampler(opts.codec, opts.sampleRate);
     this.onSpeechActivity = opts.onSpeechActivity;
     this.onTranscript = opts.onTranscript;
   }
@@ -289,7 +385,7 @@ export class InboundSpeechTracker {
   public pushFrame(rawFrame: Buffer): void {
     if (this.closed || !rawFrame || rawFrame.length === 0) return;
 
-    const samples = decodeFrameToFloat16k(rawFrame, this.codec, this.sampleRate);
+    const samples = this.resampler.push(rawFrame);
     if (samples.length === 0) return;
 
     const frameMs = (samples.length / 16000) * 1000;
@@ -305,14 +401,17 @@ export class InboundSpeechTracker {
     if (!this.loggedFirstFrame) {
       this.loggedFirstFrame = true;
       console.log(
-        `[VoiceDrop STT] Instant streaming STT active callId=${this.callId} codec=${this.codec} rate=${this.sampleRate}Hz bytes=${rawFrame.length} frameMs=${frameMs.toFixed(1)}`
+        `[VoiceDrop STT] Smooth streaming STT active callId=${this.callId} codec=${this.codec} rate=${this.sampleRate}Hz bytes=${rawFrame.length} frameMs=${frameMs.toFixed(1)}`
       );
     }
 
-    const speechThreshold = Math.max(0.008, Math.min(0.045, this.noiseFloor * 2.2));
-    const isVoice = rms >= speechThreshold;
+    // Schmitt-trigger hysteresis: higher threshold to enter speech, lower threshold to stay in speech
+    // so soft consonants ("s", "f", "t", "h") and natural dips never split a single word in half!
+    const enterThreshold = Math.max(0.011, Math.min(0.05, this.noiseFloor * 2.6));
+    const exitThreshold = Math.max(0.007, Math.min(0.035, this.noiseFloor * 1.65));
 
     if (!this.isSpeaking) {
+      const isVoice = rms >= enterThreshold;
       this.preRoll.push({ samples, durationMs: frameMs });
       this.preRollMs += frameMs;
       while (this.preRollMs > this.maxPreRollMs && this.preRoll.length > 1) {
@@ -322,7 +421,7 @@ export class InboundSpeechTracker {
 
       if (isVoice) {
         this.onsetMs += frameMs;
-        if (this.onsetMs >= 40) {
+        if (this.onsetMs >= 60) {
           this.utteranceSeq += 1;
           this.currentUtteranceId = `utt_${this.callId}_${this.utteranceSeq}`;
           this.isSpeaking = true;
@@ -338,12 +437,15 @@ export class InboundSpeechTracker {
         }
       } else {
         this.onsetMs = 0;
-        this.noiseFloor = this.noiseFloor * 0.96 + rms * 0.04;
+        // Track background noise smoothly without letting loud bursts yank the threshold up
+        const clamped = Math.min(rms, 0.035);
+        this.noiseFloor = this.noiseFloor * 0.96 + clamped * 0.04;
       }
       return;
     }
 
     // Inside an active spoken utterance
+    const isVoice = rms >= exitThreshold;
     this.speechChunks.push({ samples, durationMs: frameMs });
     this.totalMsInUtterance += frameMs;
     if (rms > this.peakRmsInUtterance) {
@@ -357,29 +459,38 @@ export class InboundSpeechTracker {
       this.trailingSilenceMs += frameMs;
     }
 
-    // ULTRA-INSTANT LIVE WORD STREAMING (~80ms Moonshine Tiny):
-    // First live partial triggers at 260ms, then refreshes every 260ms AS the recipient speaks!
+    // Non-thrashing live word updates: ONLY schedule a partial when the STT worker is completely idle
+    // so live partials never pile up, freeze CPU, or delay clean final transcriptions!
     const msSinceLastPartial = this.totalMsInUtterance - this.lastPartialSentAtMs;
+    const workerIdle = !this.processingQueue && this.finalQueue.length === 0;
     const readyForFirstPartial =
       this.lastPartialSentAtMs === 0 &&
-      this.voicedMsInUtterance >= 150 &&
-      this.totalMsInUtterance >= 260;
+      this.voicedMsInUtterance >= 260 &&
+      this.totalMsInUtterance >= 620;
     const readyForNextPartial =
       this.lastPartialSentAtMs > 0 &&
-      msSinceLastPartial >= 260 &&
-      this.trailingSilenceMs < 180;
+      msSinceLastPartial >= 720 &&
+      this.trailingSilenceMs < 240;
 
     if (
+      workerIdle &&
       (readyForFirstPartial || readyForNextPartial) &&
-      this.peakRmsInUtterance >= 0.012 &&
-      this.totalMsInUtterance < 4000
+      this.peakRmsInUtterance >= 0.014 &&
+      this.totalMsInUtterance < 6500
     ) {
       this.lastPartialSentAtMs = this.totalMsInUtterance;
       this.schedulePartialSnapshot();
     }
 
-    // Finalize utterance crisply on ~280ms pause OR 4.2s continuous speech
-    if (this.trailingSilenceMs >= 280 || this.totalMsInUtterance >= 4200) {
+    // Natural sentence endpointing:
+    // - 680ms pause ends a normal sentence cleanly (preserves mid-sentence & digit pauses!)
+    // - After 8.5s, split at the very next brief breath pause (>= 220ms)
+    // - Hard ceiling 12s prevents unbounded segments on continuous background sound
+    const naturalPauseEnd = this.trailingSilenceMs >= 680;
+    const softMaxPauseEnd = this.totalMsInUtterance >= 8500 && this.trailingSilenceMs >= 220;
+    const hardMaxEnd = this.totalMsInUtterance >= 12000;
+
+    if (naturalPauseEnd || softMaxPauseEnd || hardMaxEnd) {
       this.flushCurrentUtterance();
     }
   }
@@ -413,7 +524,7 @@ export class InboundSpeechTracker {
   private schedulePartialSnapshot(): void {
     if (!this.currentUtteranceId || this.speechChunks.length === 0) return;
     const merged = this.mergeChunks(this.speechChunks);
-    if (merged.length < 3000) return;
+    if (merged.length < 4800) return; // >= 300ms
 
     this.latestPartialJob = {
       utteranceId: this.currentUtteranceId,
@@ -445,8 +556,8 @@ export class InboundSpeechTracker {
       this.latestPartialJob = null;
     }
 
-    // Trim excess trailing silence beyond ~100ms
-    let trimBudgetMs = Math.max(0, trailingSilenceMs - 100);
+    // Preserve a generous 220ms trailing cushion so final consonants are never clipped
+    let trimBudgetMs = Math.max(0, trailingSilenceMs - 220);
     let endIdx = rawChunks.length;
     while (endIdx > 1 && trimBudgetMs >= rawChunks[endIdx - 1].durationMs) {
       trimBudgetMs -= rawChunks[endIdx - 1].durationMs;
@@ -457,14 +568,15 @@ export class InboundSpeechTracker {
     let totalMs = 0;
     for (const c of chunks) totalMs += c.durationMs;
 
-    if (voicedMs < 120 || peakRms < 0.012 || totalMs < 200) {
+    if (voicedMs < 160 || peakRms < 0.014 || totalMs < 260) {
       return;
     }
 
     const merged = this.mergeChunks(chunks);
-    if (merged.length < 2800) return;
+    if (merged.length < 3200) return;
 
-    if (this.finalQueue.length >= 4) {
+    // Generous queue cap so spoken sentences are never silently dropped during short CPU spikes
+    if (this.finalQueue.length >= 16) {
       this.finalQueue.shift();
     }
     this.finalQueue.push({
@@ -500,7 +612,7 @@ export class InboundSpeechTracker {
             continue;
           }
           this.lastEmittedTextByUtterance.set(job.utteranceId, result.text);
-          if (job.isFinal && this.lastEmittedTextByUtterance.size > 40) {
+          if (job.isFinal && this.lastEmittedTextByUtterance.size > 60) {
             const oldest = this.lastEmittedTextByUtterance.keys().next().value;
             if (oldest) this.lastEmittedTextByUtterance.delete(oldest);
           }

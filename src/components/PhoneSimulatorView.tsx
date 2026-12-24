@@ -21,6 +21,8 @@ import {
   Voicemail,
   Send,
   UserCheck,
+  Music,
+  ShieldAlert,
 } from 'lucide-react';
 import { CallSession } from '../types/telephony';
 import { playDtmfTone } from '../utils/audioTones';
@@ -31,6 +33,8 @@ interface PhoneSimulatorViewProps {
   onSimulateEvent: (action: string, payload?: any) => Promise<any>;
   onRecordingSaved?: (updatedSession?: CallSession) => void;
   soundEnabled: boolean;
+  listenLiveActive?: boolean;
+  liveMicActive?: boolean;
   isDocked?: boolean;
   onClose?: () => void;
   onToggleDock?: () => void;
@@ -48,6 +52,8 @@ export const PhoneSimulatorView: React.FC<PhoneSimulatorViewProps> = ({
   onSimulateEvent,
   onRecordingSaved,
   soundEnabled,
+  listenLiveActive = false,
+  liveMicActive = false,
   isDocked = true,
   onClose,
   onToggleDock,
@@ -69,6 +75,11 @@ export const PhoneSimulatorView: React.FC<PhoneSimulatorViewProps> = ({
   const lastSpeakCallTimeRef = useRef<{ text: string; time: number } | null>(null);
   const soundEnabledRef = useRef(soundEnabled);
   soundEnabledRef.current = soundEnabled;
+  const listenLiveActiveRef = useRef(listenLiveActive);
+  listenLiveActiveRef.current = listenLiveActive;
+  const liveMicActiveRef = useRef(liveMicActive);
+  liveMicActiveRef.current = liveMicActive;
+  const holdMusicAudioRef = useRef<HTMLAudioElement | null>(null);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
@@ -465,14 +476,60 @@ export const PhoneSimulatorView: React.FC<PhoneSimulatorViewProps> = ({
     return () => clearInterval(interval);
   }, [session?.id, session?.status]);
 
-  // Voice speech synthesis helper with deduplication & mute guard (simulator mode only — live PSTN calls stream audio directly on the phone)
+  // Sync local Soft Ambient Jazz Hold Music on the simulated handset when Listen Live isn't already streaming it
+  useEffect(() => {
+    const shouldPlayLocalHoldMusic = Boolean(
+      session?.isSimulated &&
+        session.holdMusicActive &&
+        !TERMINAL_STATUSES.includes(session.status) &&
+        soundEnabled &&
+        !listenLiveActive &&
+        !liveMicActive
+    );
+
+    if (shouldPlayLocalHoldMusic) {
+      if (!holdMusicAudioRef.current) {
+        const audio = new Audio('/api/hold-music/preview');
+        audio.loop = true;
+        audio.volume = 0.28;
+        holdMusicAudioRef.current = audio;
+      }
+      if (holdMusicAudioRef.current.paused) {
+        holdMusicAudioRef.current.currentTime = 0;
+        void holdMusicAudioRef.current.play().catch(() => {});
+      }
+    } else if (holdMusicAudioRef.current) {
+      holdMusicAudioRef.current.pause();
+      holdMusicAudioRef.current.currentTime = 0;
+    }
+  }, [session?.isSimulated, session?.holdMusicActive, session?.status, soundEnabled, listenLiveActive, liveMicActive]);
+
+  useEffect(() => {
+    if (liveMicActive || listenLiveActive) {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+      setIsSpeaking(false);
+    }
+  }, [liveMicActive, listenLiveActive]);
+
+  useEffect(() => {
+    return () => {
+      if (holdMusicAudioRef.current) {
+        holdMusicAudioRef.current.pause();
+        holdMusicAudioRef.current = null;
+      }
+    };
+  }, []);
+
+  // Voice speech synthesis helper with deduplication & mute guard (skips local voice when Listen Live streams the real server TTS or Talk Live is active)
   const speakText = (text: string, onEnd?: () => void) => {
     if (!session?.isSimulated || !text || typeof window === 'undefined' || !('speechSynthesis' in window)) {
       if (onEnd) onEnd();
       return;
     }
 
-    if (!soundEnabledRef.current) {
+    if (!soundEnabledRef.current || listenLiveActiveRef.current || liveMicActiveRef.current) {
       if (onEnd) onEnd();
       return;
     }
@@ -876,10 +933,26 @@ export const PhoneSimulatorView: React.FC<PhoneSimulatorViewProps> = ({
                       <span className="font-mono text-slate-500">{session.voice}</span>
                     </div>
                     <p className="text-[11px] text-slate-200 line-clamp-2 leading-tight font-medium">
-                      {session.answeredBy === 'voicemail'
+                      {liveMicActive
+                        ? 'Operator mic is live — automated prompts & hold music are paused.'
+                        : session.answeredBy === 'voicemail'
                         ? 'Silent listen & recording active. Say "Hello?" below or tap Human Picks Up to start greeting.'
                         : `"${currentPromptText || session.introGreeting}"`}
                     </p>
+
+                    {liveMicActive && (
+                      <div className="mt-1.5 px-2 py-1 rounded-md bg-rose-950/60 border border-rose-500/40 text-[10px] font-semibold text-rose-300 flex items-center gap-1.5">
+                        <Mic className="w-3 h-3 text-rose-400 animate-pulse shrink-0" />
+                        <span>Operator Mic Live · Prompts Paused</span>
+                      </div>
+                    )}
+
+                    {session.holdMusicActive && !liveMicActive && (
+                      <div className="mt-1.5 px-2 py-1 rounded-md bg-emerald-950/50 border border-emerald-500/40 text-[10px] font-semibold text-emerald-300 flex items-center gap-1.5">
+                        <Music className="w-3 h-3 text-emerald-400 animate-pulse shrink-0" />
+                        <span>Soft Ambient Jazz Playing (On Hold)</span>
+                      </div>
+                    )}
 
                     {session.answeredBy === 'voicemail' && (
                       <button
@@ -1098,6 +1171,32 @@ export const PhoneSimulatorView: React.FC<PhoneSimulatorViewProps> = ({
                           <Voicemail className="w-4 h-4" />
                         </div>
                         <span className="text-[10px] text-orange-400 font-medium">Voicemail</span>
+                      </button>
+
+                      <button
+                        onClick={async () => {
+                          if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+                            window.speechSynthesis.cancel();
+                          }
+                          setIsSpeaking(false);
+                          if (session?.id && session.recordCall !== false) {
+                            await startSimulatorCallRecording(session.id, false);
+                          }
+                          const res = await onSimulateEvent('screener');
+                          setCurrentPromptText(
+                            '[Call Screener Bot Answered] Prompts muted — waiting silently for a live human.'
+                          );
+                          if (res?.session?.status === 'no-answer') {
+                            await stopAndUploadMicRecording(session?.id);
+                          }
+                        }}
+                        className="flex flex-col items-center gap-1 cursor-pointer"
+                        title="Simulate Automated Call Screener Bot"
+                      >
+                        <div className="w-9 h-9 rounded-full bg-amber-600 hover:bg-amber-500 text-white flex items-center justify-center shadow-lg">
+                          <ShieldAlert className="w-4 h-4" />
+                        </div>
+                        <span className="text-[10px] text-amber-400 font-medium">Screener</span>
                       </button>
 
                       <button

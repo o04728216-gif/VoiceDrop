@@ -1,4 +1,4 @@
-import { decodeFrameToFloat16k } from './stt.ts';
+import { StreamingPcm16kResampler } from './stt.ts';
 import type { TelephonyCodec, TelephonyRate } from './tts.ts';
 
 interface TimedAudioSegment {
@@ -8,15 +8,92 @@ interface TimedAudioSegment {
 
 const RECORDER_SAMPLE_RATE = 16000;
 const MAX_RECORDING_MS = 15 * 60 * 1000; // 15 min cap to bound RAM cleanly
+const STITCH_TOLERANCE_SAMPLES = Math.round(0.14 * RECORDER_SAMPLE_RATE); // 140ms smooth jitter tolerance
+const FADE_SAMPLES = Math.round(0.004 * RECORDER_SAMPLE_RATE); // 4ms anti-click edge fade on genuine gaps
 
 /**
- * Real-time dual-leg telephony audio recorder (captures BOTH VoiceDrop outbound prompts
- * AND recipient inbound voice in exact wall-clock synchronization).
+ * Computes a pop-resistant speech level (99th percentile magnitude) so a single PSTN click
+ * never forces the entire recipient recording to stay quiet.
+ */
+function computeRobustLevel(track: Float32Array): { p99: number; rms: number } {
+  const n = track.length;
+  if (n === 0) return { p99: 0, rms: 0 };
+  const stride = Math.max(1, Math.floor(n / 4096));
+  const mags: number[] = [];
+  let activeSumSq = 0;
+  let activeCount = 0;
+  for (let i = 0; i < n; i += stride) {
+    const a = Math.abs(track[i]);
+    mags.push(a);
+    if (a > 0.008) {
+      activeSumSq += a * a;
+      activeCount += 1;
+    }
+  }
+  mags.sort((a, b) => a - b);
+  const p99 = mags.length > 0 ? mags[Math.min(mags.length - 1, Math.floor(mags.length * 0.99))] : 0;
+  const rms = activeCount > 0 ? Math.sqrt(activeSumSq / activeCount) : 0;
+  return { p99, rms };
+}
+
+/**
+ * Smoothly writes timed segments into a continuous Float32 track:
+ * - Zero clicks/breaks from network jitter (back-to-back stitching within 140ms)
+ * - Never overwrites already-written samples backwards
+ * - Applies a subtle 4ms fade-out/fade-in across genuine >140ms silence gaps
+ */
+function renderSegmentsSmoothly(segments: TimedAudioSegment[], totalSamples: number): Float32Array {
+  const track = new Float32Array(totalSamples);
+  let cursor = 0;
+  let hasWritten = false;
+
+  for (const seg of segments) {
+    const targetStart = Math.round((seg.offsetMs / 1000) * RECORDER_SAMPLE_RATE);
+    const isClose = hasWritten && Math.abs(targetStart - cursor) <= STITCH_TOLERANCE_SAMPLES;
+    // Never overwrite backwards! Keep continuous when jitter is within 140ms.
+    const start = isClose ? cursor : Math.max(cursor, targetStart);
+    const isGap = hasWritten && !isClose && start > cursor;
+
+    if (isGap) {
+      // Gentle 4ms fade-out on the tail of the previous audio chunk before a real silence gap
+      const fadeOutLen = Math.min(FADE_SAMPLES, cursor);
+      for (let i = 0; i < fadeOutLen; i++) {
+        track[cursor - 1 - i] *= i / fadeOutLen;
+      }
+    }
+
+    const len = Math.min(seg.samples.length, totalSamples - start);
+    if (len > 0) {
+      track.set(seg.samples.subarray(0, len), start);
+      if (isGap) {
+        // Gentle 4ms fade-in on the new chunk after a real silence gap
+        const fadeInLen = Math.min(FADE_SAMPLES, len);
+        for (let i = 0; i < fadeInLen; i++) {
+          track[start + i] *= i / fadeInLen;
+        }
+      }
+      cursor = start + len;
+      hasWritten = true;
+    }
+  }
+
+  return track;
+}
+
+/**
+ * Real-time dual-leg telephony audio recorder (captures BOTH outbound prompts
+ * AND recipient inbound voice with stateful click-free resampling & smooth jitter stitching).
  * Mixes into a crisp, soft-limited 16kHz 16-bit PCM WAV buffer with zero external dependencies.
  */
 export class LiveCallRecorder {
   private readonly callId: string;
   private readonly startedAtMs: number;
+  private inboundResampler: StreamingPcm16kResampler | null = null;
+  private outboundResampler: StreamingPcm16kResampler | null = null;
+  private lastInboundOffsetMs = 0;
+  private lastOutboundOffsetMs = 0;
+  private inboundCursorSamples = 0;
+  private outboundCursorSamples = 0;
   private readonly inboundSegments: TimedAudioSegment[] = [];
   private readonly outboundSegments: TimedAudioSegment[] = [];
   private inboundBytes = 0;
@@ -31,30 +108,56 @@ export class LiveCallRecorder {
 
   public recordInbound(frame: Buffer, codec: TelephonyCodec, sampleRate: TelephonyRate): void {
     if (this.finalized || !frame || frame.length === 0) return;
-    const offsetMs = Date.now() - this.startedAtMs;
-    if (offsetMs > MAX_RECORDING_MS) return;
+    const rawOffset = Date.now() - this.startedAtMs;
+    if (rawOffset > MAX_RECORDING_MS) return;
+    const offsetMs = Math.max(this.lastInboundOffsetMs, rawOffset);
+    this.lastInboundOffsetMs = offsetMs;
 
-    const samples = decodeFrameToFloat16k(frame, codec, sampleRate);
+    if (!this.inboundResampler) {
+      this.inboundResampler = new StreamingPcm16kResampler(codec, sampleRate);
+    }
+    const samples = this.inboundResampler.push(frame);
     if (samples.length === 0) return;
 
     this.inboundBytes += frame.length;
     this.inboundSegments.push({ offsetMs, samples });
-    const endSample = Math.round((offsetMs / 1000) * RECORDER_SAMPLE_RATE) + samples.length;
-    if (endSample > this.maxEndSample) this.maxEndSample = endSample;
+    const targetStart = Math.round((offsetMs / 1000) * RECORDER_SAMPLE_RATE);
+    const start =
+      this.inboundCursorSamples > 0 &&
+      Math.abs(targetStart - this.inboundCursorSamples) <= STITCH_TOLERANCE_SAMPLES
+        ? this.inboundCursorSamples
+        : Math.max(this.inboundCursorSamples, targetStart);
+    this.inboundCursorSamples = start + samples.length;
+    if (this.inboundCursorSamples > this.maxEndSample) {
+      this.maxEndSample = this.inboundCursorSamples;
+    }
   }
 
   public recordOutbound(frame: Buffer, codec: TelephonyCodec, sampleRate: TelephonyRate): void {
     if (this.finalized || !frame || frame.length === 0) return;
-    const offsetMs = Date.now() - this.startedAtMs;
-    if (offsetMs > MAX_RECORDING_MS) return;
+    const rawOffset = Date.now() - this.startedAtMs;
+    if (rawOffset > MAX_RECORDING_MS) return;
+    const offsetMs = Math.max(this.lastOutboundOffsetMs, rawOffset);
+    this.lastOutboundOffsetMs = offsetMs;
 
-    const samples = decodeFrameToFloat16k(frame, codec, sampleRate);
+    if (!this.outboundResampler) {
+      this.outboundResampler = new StreamingPcm16kResampler(codec, sampleRate);
+    }
+    const samples = this.outboundResampler.push(frame);
     if (samples.length === 0) return;
 
     this.outboundBytes += frame.length;
     this.outboundSegments.push({ offsetMs, samples });
-    const endSample = Math.round((offsetMs / 1000) * RECORDER_SAMPLE_RATE) + samples.length;
-    if (endSample > this.maxEndSample) this.maxEndSample = endSample;
+    const targetStart = Math.round((offsetMs / 1000) * RECORDER_SAMPLE_RATE);
+    const start =
+      this.outboundCursorSamples > 0 &&
+      Math.abs(targetStart - this.outboundCursorSamples) <= STITCH_TOLERANCE_SAMPLES
+        ? this.outboundCursorSamples
+        : Math.max(this.outboundCursorSamples, targetStart);
+    this.outboundCursorSamples = start + samples.length;
+    if (this.outboundCursorSamples > this.maxEndSample) {
+      this.maxEndSample = this.outboundCursorSamples;
+    }
   }
 
   public finalize(): {
@@ -67,7 +170,7 @@ export class LiveCallRecorder {
     this.finalized = true;
 
     const totalSamples = Math.min(
-      this.maxEndSample,
+      this.maxEndSample + STITCH_TOLERANCE_SAMPLES,
       Math.round((MAX_RECORDING_MS / 1000) * RECORDER_SAMPLE_RATE)
     );
 
@@ -78,54 +181,23 @@ export class LiveCallRecorder {
       return null;
     }
 
-    const inboundTrack = new Float32Array(totalSamples);
-    const outboundTrack = new Float32Array(totalSamples);
-
-    // Place inbound frames smoothly along the timeline (avoid micro-jitter gaps/overlaps)
-    let lastInCursor = 0;
-    for (const seg of this.inboundSegments) {
-      const targetStart = Math.round((seg.offsetMs / 1000) * RECORDER_SAMPLE_RATE);
-      // If wall-clock timestamp is within 60ms of sequential cursor, stitch seamlessly with zero clicks!
-      const start =
-        Math.abs(targetStart - lastInCursor) <= 960
-          ? lastInCursor
-          : Math.max(0, targetStart);
-      const len = Math.min(seg.samples.length, totalSamples - start);
-      if (len > 0) {
-        inboundTrack.set(seg.samples.subarray(0, len), start);
-        lastInCursor = start + len;
-      }
-    }
-
-    // Place outbound frames smoothly along the timeline
-    let lastOutCursor = 0;
-    for (const seg of this.outboundSegments) {
-      const targetStart = Math.round((seg.offsetMs / 1000) * RECORDER_SAMPLE_RATE);
-      const start =
-        Math.abs(targetStart - lastOutCursor) <= 960
-          ? lastOutCursor
-          : Math.max(0, targetStart);
-      const len = Math.min(seg.samples.length, totalSamples - start);
-      if (len > 0) {
-        outboundTrack.set(seg.samples.subarray(0, len), start);
-        lastOutCursor = start + len;
-      }
-    }
+    const inboundTrack = renderSegmentsSmoothly(this.inboundSegments, totalSamples);
+    const outboundTrack = renderSegmentsSmoothly(this.outboundSegments, totalSamples);
 
     // Free raw segment references immediately
     this.inboundSegments.length = 0;
     this.outboundSegments.length = 0;
+    this.inboundResampler = null;
+    this.outboundResampler = null;
 
-    // Gently auto-level quiet PSTN inbound voice so recipient sounds just as clear as prompts
-    let inboundPeak = 0;
-    for (let i = 0; i < totalSamples; i++) {
-      const a = Math.abs(inboundTrack[i]);
-      if (a > inboundPeak) inboundPeak = a;
+    // Pop-resistant recipient leveling using 99th percentile + active RMS
+    const inLevel = computeRobustLevel(inboundTrack);
+    let inboundGain = 1.0;
+    if (inLevel.p99 > 0.015 && inLevel.rms > 0.008) {
+      const targetByP99 = 0.72 / Math.max(inLevel.p99, 0.05);
+      const targetByRms = 0.14 / Math.max(inLevel.rms, 0.02);
+      inboundGain = Math.max(0.8, Math.min(5.5, Math.min(targetByP99, targetByRms)));
     }
-    const inboundGain =
-      inboundPeak > 0.015 && inboundPeak < 0.65
-        ? Math.min(3.2, 0.72 / inboundPeak)
-        : 1.0;
     const outboundGain = 0.82;
 
     // Encode standard 16kHz mono 16-bit PCM WAV with soft limiting
