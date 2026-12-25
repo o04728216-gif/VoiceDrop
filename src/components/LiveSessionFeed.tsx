@@ -24,6 +24,7 @@ import {
   VolumeX,
   Music,
   Square,
+  Trash2,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { CallSession, CallStatus } from '../types/telephony';
@@ -53,6 +54,9 @@ interface LiveSessionFeedProps {
   liveAudioError?: string | null;
   onToggleListenLive?: () => void;
   onToggleLiveMic?: () => void;
+  onDeleteRecording?: (
+    callId: string
+  ) => Promise<{ success: boolean; freedBytes?: number; error?: string }>;
 }
 
 export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
@@ -67,29 +71,36 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
   liveAudioError = null,
   onToggleListenLive,
   onToggleLiveMic,
+  onDeleteRecording,
 }) => {
   const [copied, setCopied] = useState(false);
   const [showTwimlModal, setShowTwimlModal] = useState(false);
   const [customCueText, setCustomCueText] = useState('');
   const [isSendingCue, setIsSendingCue] = useState(false);
+  const [confirmDeleteRec, setConfirmDeleteRec] = useState(false);
+  const [isDeletingRec, setIsDeletingRec] = useState(false);
+  const [deleteRecNotice, setDeleteRecNotice] = useState<string | null>(null);
   const eventsContainerRef = useRef<HTMLDivElement>(null);
   const speechContainerRef = useRef<HTMLDivElement>(null);
 
   // Pre-register already-completed sessions on mount/load so historical records don't fire confetti
   useEffect(() => {
+    setConfirmDeleteRec(false);
+    setDeleteRecNotice(null);
     if (
       session?.id &&
       (session.status === 'completed' || session.codeStatus === 'valid')
     ) {
-      celebratedSessions.add(session.id);
+      celebratedSessions.add(`${session.id}-${session.approvedCount || 0}`);
     }
   }, [session?.id]);
 
-  // Trigger celebration confetti once when multi-digit code transitions to valid
+  // Trigger celebration confetti once per approved code
   useEffect(() => {
     if (!session?.id) return;
-    if (session.codeStatus === 'valid' && !celebratedSessions.has(session.id)) {
-      celebratedSessions.add(session.id);
+    const key = `${session.id}-${session.approvedCount || 0}`;
+    if (session.codeStatus === 'valid' && !celebratedSessions.has(key)) {
+      celebratedSessions.add(key);
       try {
         confetti({
           particleCount: 45,
@@ -101,7 +112,7 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
         // Fallback
       }
     }
-  }, [session?.id, session?.codeStatus]);
+  }, [session?.id, session?.codeStatus, session?.approvedCount]);
 
   // Scroll ONLY the inner feed container (never scrollIntoView, which yanks the whole browser page down!)
   useEffect(() => {
@@ -604,7 +615,12 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
               {isValidState ? (
                 <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 text-xs font-bold">
                   <CheckCircle2 className="w-4 h-4" />
-                  <span>Code Approved: [{captured || pendingCode}] &bull; Confirmation Message Spoken</span>
+                  <span>
+                    Code Approved: [{captured || pendingCode}] &bull;{' '}
+                    {isCallActive
+                      ? 'Call Kept Open (Ready for Another Code or Manual End)'
+                      : 'Confirmation Message Spoken'}
+                  </span>
                 </div>
               ) : isAwaitingOperator ? (
                 <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/35 text-xs font-bold animate-pulse">
@@ -653,10 +669,11 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
                 <button
                   type="button"
                   onClick={() => onOperatorAction?.('approve')}
+                  title="Marks code valid and plays confirmation while keeping the call open so you can request another code or hang up manually."
                   className="py-3 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs uppercase flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-[0.98]"
                 >
                   <CheckCircle2 className="w-4 h-4" />
-                  <span>Approve (Code Correct)</span>
+                  <span>Approve (Keep Call Open)</span>
                 </button>
 
                 <button
@@ -1038,12 +1055,71 @@ export const LiveSessionFeed: React.FC<LiveSessionFeedProps> = ({
 
               {/* Playable Call Recording Bar */}
               {session.recordingUrl ? (
-                <div className="pt-1.5 border-t border-slate-800">
+                <div className="pt-1.5 border-t border-slate-800 space-y-2">
                   <CompactAudioPlayer
                     src={session.recordingUrl}
                     durationHint={session.recordingDuration || session.duration}
                     sizeBytes={session.recordingSizeBytes}
                   />
+                  {onDeleteRecording && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <span className="text-slate-400">
+                        Kept for reference. Delete only the audio file to free server space.
+                      </span>
+                      {confirmDeleteRec ? (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={isDeletingRec}
+                            onClick={async () => {
+                              setIsDeletingRec(true);
+                              setDeleteRecNotice(null);
+                              try {
+                                const res = await onDeleteRecording(session.id);
+                                if (res.success) {
+                                  setConfirmDeleteRec(false);
+                                  const freed = formatAudioBytes(res.freedBytes);
+                                  setDeleteRecNotice(
+                                    freed
+                                      ? `Recording deleted · freed ${freed}. Call transcript & digits kept.`
+                                      : 'Recording deleted. Call transcript & digits kept.'
+                                  );
+                                } else {
+                                  setDeleteRecNotice(res.error || 'Could not delete recording.');
+                                }
+                              } finally {
+                                setIsDeletingRec(false);
+                              }
+                            }}
+                            className="px-2.5 py-1 rounded-md bg-rose-600 hover:bg-rose-500 text-white font-semibold disabled:opacity-50 cursor-pointer"
+                          >
+                            {isDeletingRec ? 'Deleting...' : 'Confirm Delete'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isDeletingRec}
+                            onClick={() => setConfirmDeleteRec(false)}
+                            className="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteRec(true)}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-rose-950/40 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-500/35 font-semibold transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Delete Recording</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ) : deleteRecNotice ? (
+                <div className="pt-1.5 border-t border-slate-800 text-[11px] text-emerald-300">
+                  {deleteRecNotice}
                 </div>
               ) : !isCallActive && session.recordingStatus === 'recording' ? (
                 <div className="pt-1.5 border-t border-slate-800 flex items-center gap-2 text-[11px] font-mono text-amber-400">

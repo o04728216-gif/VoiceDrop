@@ -433,7 +433,7 @@ export const PhoneSimulatorView: React.FC<PhoneSimulatorViewProps> = ({
         globallySpokenGreetings.add(session.id);
       }
       if (isTerminal || session.operatorDecision === 'approved' || session.codeStatus === 'valid') {
-        const decisionKey = `${session.id}-approved`;
+        const decisionKey = `${session.id}-approved-${session.approvedCount || 1}`;
         globallySpokenDecisions.add(decisionKey);
         lastSpokenDecisionRef.current = decisionKey;
       } else {
@@ -578,20 +578,28 @@ export const PhoneSimulatorView: React.FC<PhoneSimulatorViewProps> = ({
     if (!session) return;
 
     if (session.operatorDecision === 'approved' || session.codeStatus === 'valid') {
-      const decisionKey = `${session.id}-approved`;
+      const decisionKey = `${session.id}-approved-${session.approvedCount || 1}`;
       if (lastSpokenDecisionRef.current === decisionKey || globallySpokenDecisions.has(decisionKey)) {
         return;
       }
       lastSpokenDecisionRef.current = decisionKey;
       globallySpokenDecisions.add(decisionKey);
 
-      const msg = session.successMessage || 'Code verified successfully. Goodbye.';
+      const msg =
+        session.successMessage ||
+        'Thank you. Your code has been verified. Please stay on the line.';
       setAttemptFeedback({
         type: 'valid',
-        message: `Code Verified! Valid [${session.capturedDigits || session.pendingDigits || ''}]`,
+        message: `Code Verified! Valid [${session.capturedDigits || session.pendingDigits || ''}] — Call Open`,
       });
       setCurrentPromptText(msg);
-      speakText(msg);
+      if (!TERMINAL_STATUSES.includes(session.status)) {
+        speakText(msg);
+        setTimeout(() => {
+          setEnteredDigits('');
+          setIsSubmittingCode(false);
+        }, 1000);
+      }
     } else if (session.operatorDecision === 'rejected' || (session.codeStatus === 'invalid' && session.attempts)) {
       const decisionKey = `${session.id}-rejected-${session.attempts}`;
       if (lastSpokenDecisionRef.current === decisionKey || globallySpokenDecisions.has(decisionKey)) {
@@ -614,7 +622,7 @@ export const PhoneSimulatorView: React.FC<PhoneSimulatorViewProps> = ({
         setIsSubmittingCode(false);
       }, 1000);
     }
-  }, [session?.id, session?.operatorDecision, session?.codeStatus, session?.attempts, session?.status]);
+  }, [session?.id, session?.operatorDecision, session?.codeStatus, session?.attempts, session?.approvedCount, session?.status]);
 
   // Automatically play immediate pickup greeting -> code prompt strictly ONCE when a Live Human is confirmed
   // (Handles direct human pickup AND human picking up the phone after a voicemail machine answered!)

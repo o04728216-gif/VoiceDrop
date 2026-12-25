@@ -704,6 +704,29 @@ export default function App() {
     }
   };
 
+  const handleDeleteRecording = async (
+    callId: string
+  ): Promise<{ success: boolean; freedBytes?: number; error?: string }> => {
+    try {
+      const res = await fetch(`/api/calls/${encodeURIComponent(callId)}/recording`, {
+        method: 'DELETE',
+        headers: getDeviceHeaders(),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        return { success: false, error: data?.error || 'Failed to delete recording.' };
+      }
+      if (data.session) {
+        setActiveSession((prev) => (prev && prev.id === callId ? data.session : prev));
+        setCallsHistory((prev) => prev.map((c) => (c.id === callId ? data.session : c)));
+      }
+      return { success: true, freedBytes: data.freedBytes || 0 };
+    } catch (err: any) {
+      console.error('Error deleting recording:', err);
+      return { success: false, error: err?.message || 'Network error deleting recording.' };
+    }
+  };
+
   const isCallActive =
     activeSession !== null &&
     ['queued', 'initiating', 'ringing', 'in-progress', 'collecting-input', 'awaiting-operator'].includes(
@@ -875,6 +898,7 @@ export default function App() {
                       liveAudioError={liveAudioError}
                       onToggleListenLive={handleToggleListenLive}
                       onToggleLiveMic={() => void handleToggleLiveMic()}
+                      onDeleteRecording={handleDeleteRecording}
                     />
                   </div>
                 )}
@@ -918,6 +942,7 @@ export default function App() {
                       liveAudioError={liveAudioError}
                       onToggleListenLive={handleToggleListenLive}
                       onToggleLiveMic={() => void handleToggleLiveMic()}
+                      onDeleteRecording={handleDeleteRecording}
                     />
                   </div>
                 )}
@@ -955,6 +980,7 @@ export default function App() {
             <CallHistoryView
               calls={callsHistory}
               onRefresh={loadCallHistory}
+              onDeleteRecording={handleDeleteRecording}
               onSelectCall={(call) => {
                 setActiveSession(call);
                 setCurrentTab('dispatcher');

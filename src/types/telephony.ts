@@ -60,6 +60,7 @@ export interface CallSession {
   pendingDigits?: string;
   submittedViaPound?: boolean;
   operatorDecision?: 'pending' | 'approved' | 'rejected';
+  approvedCount?: number;
   activeCue?: { text: string; timestamp: string };
   holdMusicActive?: boolean;
   lastInvalidDigits?: string;

@@ -558,46 +558,143 @@ export function computeFrameRms(frame: Buffer, codec: TelephonyCodec): number {
   return count > 0 ? Math.sqrt(sumSq / count) : 0;
 }
 
+/**
+ * Stateful Direct Form I Biquad filter (Butterworth low-pass / high-pass)
+ * with zero allocation per sample for click-free continuous audio filtering.
+ */
+export class BiquadFilter {
+  private readonly b0: number;
+  private readonly b1: number;
+  private readonly b2: number;
+  private readonly a1: number;
+  private readonly a2: number;
+  private x1 = 0;
+  private x2 = 0;
+  private y1 = 0;
+  private y2 = 0;
+
+  constructor(b0: number, b1: number, b2: number, a1: number, a2: number) {
+    this.b0 = b0;
+    this.b1 = b1;
+    this.b2 = b2;
+    this.a1 = a1;
+    this.a2 = a2;
+  }
+
+  public static lowPass(sampleRate: number, cutoffHz: number, q = Math.SQRT1_2): BiquadFilter {
+    const safeCutoff = Math.max(40, Math.min(cutoffHz, sampleRate * 0.48));
+    const w0 = (2 * Math.PI * safeCutoff) / sampleRate;
+    const cosW0 = Math.cos(w0);
+    const alpha = Math.sin(w0) / (2 * q);
+    const a0 = 1 + alpha;
+    return new BiquadFilter(
+      ((1 - cosW0) / 2) / a0,
+      (1 - cosW0) / a0,
+      ((1 - cosW0) / 2) / a0,
+      (-2 * cosW0) / a0,
+      (1 - alpha) / a0
+    );
+  }
+
+  public static highPass(sampleRate: number, cutoffHz: number, q = Math.SQRT1_2): BiquadFilter {
+    const safeCutoff = Math.max(20, Math.min(cutoffHz, sampleRate * 0.45));
+    const w0 = (2 * Math.PI * safeCutoff) / sampleRate;
+    const cosW0 = Math.cos(w0);
+    const alpha = Math.sin(w0) / (2 * q);
+    const a0 = 1 + alpha;
+    return new BiquadFilter(
+      ((1 + cosW0) / 2) / a0,
+      -(1 + cosW0) / a0,
+      ((1 + cosW0) / 2) / a0,
+      (-2 * cosW0) / a0,
+      (1 - alpha) / a0
+    );
+  }
+
+  public process(x: number): number {
+    const y =
+      this.b0 * x +
+      this.b1 * this.x1 +
+      this.b2 * this.x2 -
+      this.a1 * this.y1 -
+      this.a2 * this.y2;
+    this.x2 = this.x1;
+    this.x1 = x;
+    this.y2 = this.y1;
+    this.y1 = Number.isFinite(y) ? y : 0;
+    return this.y1;
+  }
+
+  public reset(): void {
+    this.x1 = 0;
+    this.x2 = 0;
+    this.y1 = 0;
+    this.y2 = 0;
+  }
+}
+
+/**
+ * Thresholded soft-limiter: 100% linear below `knee`, smoothly asymptotic to `ceiling`
+ * above `knee`. Eliminates harmonic crunch on normal speech while preventing digital clipping.
+ */
+export function cleanSoftLimit(sample: number, knee = 0.68, ceiling = 0.84): number {
+  const abs = Math.abs(sample);
+  if (abs <= knee) return sample;
+  const headroom = Math.max(0.01, ceiling - knee);
+  const excess = (abs - knee) / headroom;
+  const limited = knee + headroom * Math.tanh(excess);
+  return sample < 0 ? -limited : limited;
+}
+
 function resampleMonoFloat32(
   input: Float32Array,
   inRate: number,
   outRate: number
 ): Float32Array {
-  if (inRate === outRate || input.length === 0) return input;
+  if (input.length === 0) return input;
 
-  // Apply gentle zero-phase 2-pass anti-aliasing low-pass before downsampling
-  // so 24kHz sibilants (S/SH/T/F) never fold down into 0-4kHz as crunchy static on phone lines
+  // Apply gentle telephony bandpass conditioning (removes DC/plosive rumble below 110Hz
+  // and kills 4kHz+ sibilant aliasing with steep 4th-order Butterworth -24dB/oct low-pass)
   let src = input;
-  if (outRate < inRate) {
-    const cutoffHz = outRate * 0.42;
-    const rc = 1 / (2 * Math.PI * cutoffHz);
-    const dt = 1 / inRate;
-    const alpha = dt / (rc + dt);
-    const tmp = new Float32Array(input.length);
-    let y = input[0];
+  if (outRate <= 8000 || outRate < inRate) {
+    const out = new Float32Array(input.length);
+    const hp = outRate <= 8000 ? BiquadFilter.highPass(inRate, 110) : null;
+    // 4th-order Butterworth cascade (Q values for maximally flat passband, zero ringing)
+    const lpCutoff = outRate < inRate ? outRate * 0.40 : outRate * 0.43;
+    const lp1 = outRate < inRate ? BiquadFilter.lowPass(inRate, lpCutoff, 0.5411961) : null;
+    const lp2 = outRate < inRate ? BiquadFilter.lowPass(inRate, lpCutoff, 1.3065630) : null;
+
     for (let i = 0; i < input.length; i++) {
-      y += alpha * (input[i] - y);
-      tmp[i] = y;
+      let s = input[i];
+      if (hp) s = hp.process(s);
+      if (lp1) s = lp1.process(s);
+      if (lp2) s = lp2.process(s);
+      out[i] = s;
     }
-    y = tmp[tmp.length - 1];
-    for (let i = tmp.length - 1; i >= 0; i--) {
-      y += alpha * (tmp[i] - y);
-      tmp[i] = y;
-    }
-    src = tmp;
+    src = out;
   }
 
+  if (inRate === outRate) return src;
+
+  // Catmull-Rom 4-point cubic resampling for crisp, alias-free fractional sample timing
   const ratio = inRate / outRate;
   const outLength = Math.max(1, Math.floor(src.length / ratio));
   const out = new Float32Array(outLength);
+  const lastIdx = src.length - 1;
 
   for (let i = 0; i < outLength; i++) {
     const pos = i * ratio;
     const idx = Math.floor(pos);
-    const frac = pos - idx;
-    const s0 = src[idx] ?? 0;
-    const s1 = src[Math.min(idx + 1, src.length - 1)] ?? s0;
-    out[i] = s0 + (s1 - s0) * frac;
+    const t = pos - idx;
+    const p0 = src[Math.max(0, idx - 1)];
+    const p1 = src[Math.min(lastIdx, idx)];
+    const p2 = src[Math.min(lastIdx, idx + 1)];
+    const p3 = src[Math.min(lastIdx, idx + 2)];
+    const a0 = -0.5 * p0 + 1.5 * p1 - 1.5 * p2 + 0.5 * p3;
+    const a1 = p0 - 2.5 * p1 + 2.0 * p2 - 0.5 * p3;
+    const a2 = -0.5 * p0 + 0.5 * p2;
+    const a3 = p1;
+    out[i] = ((a0 * t + a1) * t + a2) * t + a3;
   }
 
   return out;
@@ -613,18 +710,23 @@ function encodeTelephonySamples(
   const leadSamples = Math.round((sampleRate * leadInMs) / 1000);
   const tailSamples = Math.round((sampleRate * tailMs) / 1000);
   const totalSamples = leadSamples + samples.length + tailSamples;
-  const fadeInLen = Math.min(samples.length >> 1, Math.round(sampleRate * 0.004));
-  const fadeOutLen = Math.min(samples.length >> 1, Math.round(sampleRate * 0.006));
+  const fadeInLen = Math.min(samples.length >> 1, Math.round(sampleRate * 0.005));
+  const fadeOutLen = Math.min(samples.length >> 1, Math.round(sampleRate * 0.008));
+
+  // Keep clean broadcast headroom on G.711 mu-law so loud voices never hit coarse quantization crunch
+  const ceiling = codec === 'pcmu' ? 0.80 : 0.88;
+  const knee = codec === 'pcmu' ? 0.60 : 0.72;
 
   const getSample = (i: number): number => {
     let s = samples[i];
     if (i < fadeInLen && fadeInLen > 0) {
-      s *= i / fadeInLen;
+      const t = (i + 1) / fadeInLen;
+      s *= 0.5 - 0.5 * Math.cos(Math.PI * t);
     } else if (i >= samples.length - fadeOutLen && fadeOutLen > 0) {
-      s *= (samples.length - 1 - i) / fadeOutLen;
+      const t = (samples.length - 1 - i) / fadeOutLen;
+      s *= 0.5 - 0.5 * Math.cos(Math.PI * t);
     }
-    // Gentle soft-limiter prevents harsh digital clipping on loud speech peaks
-    return Math.tanh(s * 1.05);
+    return cleanSoftLimit(s, knee, ceiling);
   };
 
   if (codec === 'pcmu') {

@@ -206,6 +206,7 @@ export interface CallSession {
   pendingDigits?: string;
   submittedViaPound?: boolean;
   operatorDecision?: 'pending' | 'approved' | 'rejected';
+  approvedCount?: number;
   activeCue?: { text: string; timestamp: string };
   holdMusicActive?: boolean;
   lastInvalidDigits?: string;
@@ -3599,25 +3600,36 @@ app.all(XML_WAIT_ROUTES, (req: Request, res: Response) => {
     return res.send(twiml.toString());
   }
 
-  // 2. Approved by operator
+  // 2. Approved by operator — keep call open so operator can request another code or hang up manually
   if (session.operatorDecision === 'approved') {
+    session.operatorDecision = undefined;
     session.capturedDigits = session.pendingDigits || session.capturedDigits;
     session.pendingDigits = undefined;
     session.codeStatus = 'valid';
-    session.status = 'completed';
-    session.completedAt = new Date().toISOString();
+    session.status = 'collecting-input';
+    persistSessionsToDisk();
 
-    const confMsg = session.successMessage || 'Thank you. Your code has been verified successfully. Goodbye.';
+    const confMsg =
+      session.successMessage || 'Thank you. Your code has been verified. Please stay on the line.';
     twiml.say({ voice: session.voice as any }, confMsg);
-    twiml.hangup();
+
+    const gatherNext = twiml.gather({
+      action: gatherActionUrl,
+      method: 'POST',
+      input: ['dtmf', 'speech'],
+      speechTimeout: 'auto',
+      numDigits: getEffectiveMaxDigits(session.numDigits),
+      finishOnKey: '#',
+      timeout: 60,
+    });
+    gatherNext.pause({ length: 1 });
+    twiml.redirect({ method: 'POST' }, waitUrl);
 
     addSessionEvent(session, {
       type: 'playback',
-      title: 'Confirmation Message Played & Call Completed',
-      description: `Playing synthetic voice: "${confMsg}"`,
+      title: 'Confirmation Message Played — Call Kept Open',
+      description: `Playing synthetic voice: "${confMsg}". Line remains open for another code or manual hangup.`,
     });
-
-    void finalizeCallRecording(session);
 
     res.type('text/xml');
     return res.send(twiml.toString());
@@ -3896,6 +3908,76 @@ app.get('/api/calls/:callId/recording', async (req: Request, res: Response) => {
     });
     fs.createReadStream(cached.filePath).pipe(res);
   }
+});
+
+// 7b. Delete Saved Call Recording to Free Server Disk Space (strictly device-isolated; keeps call record & transcript)
+app.delete('/api/calls/:callId/recording', (req: Request, res: Response) => {
+  const deviceId = getRequestDeviceId(req);
+  const session = getSessionById(req.params.callId);
+  if (!session) {
+    return res.status(404).json({ error: 'Call session not found.' });
+  }
+  if (!deviceId || session.deviceId !== deviceId) {
+    return res.status(403).json({ error: 'Access denied for this device session.' });
+  }
+
+  const safeId = session.id.replace(/[^a-zA-Z0-9_-]/g, '');
+  if (!safeId) {
+    return res.status(400).json({ error: 'Invalid call ID.' });
+  }
+
+  const resolvedRoot = path.resolve(RECORDINGS_DIR);
+  const extensions = ['mp3', 'webm', 'wav', 'ogg', 'mp4', 'm4a'];
+  let freedBytes = 0;
+  let removedFiles = 0;
+
+  for (const ext of extensions) {
+    const candidatePath = path.resolve(RECORDINGS_DIR, `${safeId}.${ext}`);
+    if (!candidatePath.startsWith(resolvedRoot + path.sep)) {
+      continue;
+    }
+    try {
+      if (fs.existsSync(candidatePath)) {
+        const stat = fs.statSync(candidatePath);
+        fs.unlinkSync(candidatePath);
+        freedBytes += stat.size;
+        removedFiles += 1;
+      }
+    } catch (err) {
+      console.error(`Failed deleting recording file ${candidatePath}:`, err);
+      return res.status(500).json({ error: 'Failed to delete recording file on server.' });
+    }
+  }
+
+  session.recordingUrl = undefined;
+  session.providerRecordingUrl = undefined;
+  session.recordingSid = undefined;
+  session.recordingDuration = undefined;
+  session.recordingSizeBytes = undefined;
+  session.localRecordingExt = undefined;
+  session.recordingStatus = undefined;
+
+  const freedLabel =
+    freedBytes >= 1024 * 1024
+      ? `${(freedBytes / (1024 * 1024)).toFixed(2)} MB`
+      : freedBytes >= 1024
+      ? `${Math.round(freedBytes / 1024)} KB`
+      : `${freedBytes} B`;
+
+  addSessionEvent(session, {
+    type: 'recording',
+    title: 'Recording Deleted to Free Space',
+    description:
+      removedFiles > 0
+        ? `Audio file removed from server (${freedLabel} freed). Call details, digits, and transcript remain saved.`
+        : 'Recording link cleared. Call details, digits, and transcript remain saved.',
+    data: { freedBytes, removedFiles },
+  });
+
+  persistSessionsToDisk();
+  broadcastEvent(session.id, 'session-update', session);
+
+  return res.json({ success: true, freedBytes, removedFiles, session });
 });
 
 // 8. Upload Browser Simulator Call / Microphone Recording (strictly device-isolated, transcoded to compact HD MP3)
@@ -4366,27 +4448,31 @@ app.all('/api/plivo/wait-operator', (req: Request, res: Response) => {
     return res.send(xml);
   }
 
-  // 2. Approved by operator
+  // 2. Approved by operator — keep call open for additional codes or manual hangup
   if (session.operatorDecision === 'approved') {
+    session.operatorDecision = undefined;
     session.capturedDigits = session.pendingDigits || session.capturedDigits;
     session.pendingDigits = undefined;
     session.codeStatus = 'valid';
-    session.status = 'completed';
-    session.completedAt = new Date().toISOString();
+    session.status = 'collecting-input';
+    persistSessionsToDisk();
 
-    const confMsg = session.successMessage || 'Thank you. Your code has been verified successfully. Goodbye.';
+    const gatherUrl = `${appBaseUrl}/api/plivo/gather?callId=${encodeURIComponent(session.id)}`;
+    const waitUrl = `${appBaseUrl}/api/plivo/wait-operator?callId=${encodeURIComponent(session.id)}`;
+    const confMsg =
+      session.successMessage || 'Thank you. Your code has been verified. Please stay on the line.';
     addSessionEvent(session, {
       type: 'playback',
-      title: 'Confirmation Message Played & Call Completed',
-      description: `Playing synthetic voice: "${confMsg}"`,
+      title: 'Confirmation Message Played — Call Kept Open',
+      description: `Playing synthetic voice: "${confMsg}". Line remains open for another code or manual hangup.`,
     });
 
     const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
   <Speak>${escapeXml(confMsg)}</Speak>
-  <Hangup />
+  <GetInput action="${escapeXml(gatherUrl)}" method="POST" inputType="dtmf speech" numDigits="${getEffectiveMaxDigits(session.numDigits)}" finishOnKey="#" executionTimeout="60" />
+  <Redirect method="POST">${escapeXml(waitUrl)}</Redirect>
 </Response>`;
-    void finalizeCallRecording(session);
     res.type('text/xml');
     return res.send(xml);
   }
@@ -4475,21 +4561,23 @@ app.post('/api/call/operator-action', async (req: Request, res: Response) => {
   switch (action) {
     case 'approve':
       session.operatorDecision = 'approved';
+      session.approvedCount = (session.approvedCount || 0) + 1;
       session.capturedDigits = session.pendingDigits || session.capturedDigits;
       session.pendingDigits = undefined;
       session.activeCue = undefined;
+      session.holdMusicActive = false;
       session.codeStatus = 'valid';
-      if (session.isSimulated) {
-        session.status = 'completed';
-        session.completedAt = new Date().toISOString();
-        void finalizeCallRecording(session);
-      }
+      session.status = 'collecting-input';
 
       addSessionEvent(session, {
         type: 'dtmf',
-        title: `Operator Approved Code: [${session.capturedDigits}]`,
-        description: `Operator manually approved the code. Playing confirmation message to recipient.`,
-        data: { digits: session.capturedDigits, decision: 'approved' },
+        title: `Operator Approved Code: [${session.capturedDigits}] — Call Kept Open`,
+        description: `Code marked valid. Playing confirmation message while keeping the call open so you can request another code or end the call manually.`,
+        data: {
+          digits: session.capturedDigits,
+          decision: 'approved',
+          approvedCount: session.approvedCount,
+        },
       });
       break;
 
@@ -4639,22 +4727,19 @@ app.post('/api/call/operator-action', async (req: Request, res: Response) => {
       if (action === 'approve') {
         const confMsg =
           session.successMessage ||
-          'Thank you. Your code has been verified successfully. Goodbye.';
-        session.status = 'completed';
-        session.completedAt = new Date().toISOString();
+          'Thank you. Your code has been verified. Please stay on the line.';
+        fState.digitBuffer = '';
+        session.status = 'collecting-input';
+        session.holdMusicActive = false;
         addSessionEvent(session, {
           type: 'playback',
-          title: 'Confirmation Message Played & Call Completed (Fonoster)',
-          description: `Playing synthetic voice: "${confMsg}"`,
+          title: 'Confirmation Message Played — Call Kept Open',
+          description: `Playing synthetic voice: "${confMsg}". Line remains active for another code or manual hangup.`,
         });
-        void (async () => {
-          await sayOnFonosterCall(session.id, confMsg, {
-            interruptible: false,
-            preempt: true,
-          });
-          await hangupFonosterCall(session.id);
-          void finalizeCallRecording(session, customTwilio, carriersConfig);
-        })();
+        void sayOnFonosterCall(session.id, confMsg, {
+          interruptible: true,
+          preempt: true,
+        });
       } else if (action === 'reject') {
         session.operatorDecision = undefined;
         fState.digitBuffer = '';
@@ -4687,12 +4772,10 @@ app.post('/api/call/operator-action', async (req: Request, res: Response) => {
     if (action === 'approve') {
       const confMsg =
         session.successMessage ||
-        'Thank you. Your code has been verified successfully. Goodbye.';
+        'Thank you. Your code has been verified. Please stay on the line.';
+      session.status = 'collecting-input';
       session.holdMusicActive = false;
-      void (async () => {
-        await sayOnSimulatedCall(session.id, confMsg, { preempt: true });
-        endSimulatedCall(session.id);
-      })();
+      void sayOnSimulatedCall(session.id, confMsg, { preempt: true });
     } else if (action === 'reject') {
       session.operatorDecision = undefined;
       session.holdMusicActive = false;
@@ -5519,6 +5602,7 @@ function startServer() {
         session.pendingDigits = digits;
         session.codeStatus = 'awaiting_operator';
         session.status = 'awaiting-operator';
+        session.operatorDecision = 'pending';
         addSessionEvent(session, {
           type: 'dtmf',
           title: `Keypad Input Captured: [${digits}]${submittedViaPound ? ' (#)' : ''}`,

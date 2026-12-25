@@ -56,9 +56,11 @@ export class StreamingPcm16kResampler {
   // Fractional phase accumulator for non-integer ratios (e.g., 24k -> 16k)
   private fracPos = 0;
 
-  // Gentle 1-pole low-pass filter (~3700 Hz @ 16kHz) to remove 8kHz upsampling images
-  private lpState = 0;
-  private readonly lpAlpha = 0.78;
+  // Proper 2-stage anti-imaging low-pass (~3600 Hz @ 16kHz) to eliminate 8kHz upsampling hiss/crackle
+  // (omega = 2*pi*3600/16000 = 1.4137 -> alpha = omega / (1 + omega) = 0.5857)
+  private lpState1 = 0;
+  private lpState2 = 0;
+  private readonly lpAlpha = 0.5857;
 
   constructor(codec: TelephonyCodec, sampleRate: TelephonyRate) {
     this.codec = codec;
@@ -113,11 +115,13 @@ export class StreamingPcm16kResampler {
         const p3 = ext[i + 3];
         const mid = 0.5625 * (p1 + p2) - 0.0625 * (p0 + p3);
 
-        // Smooth anti-imaging low-pass (~3.7kHz) eliminates harsh stair-step/zipper hiss
-        this.lpState += this.lpAlpha * (p1 - this.lpState);
-        out[i * 2] = this.lpState;
-        this.lpState += this.lpAlpha * (mid - this.lpState);
-        out[i * 2 + 1] = this.lpState;
+        // Two-stage anti-imaging low-pass (~3.6kHz) eliminates harsh stair-step/zipper hiss
+        this.lpState1 += this.lpAlpha * (p1 - this.lpState1);
+        this.lpState2 += this.lpAlpha * (this.lpState1 - this.lpState2);
+        out[i * 2] = this.lpState2;
+        this.lpState1 += this.lpAlpha * (mid - this.lpState1);
+        this.lpState2 += this.lpAlpha * (this.lpState1 - this.lpState2);
+        out[i * 2 + 1] = this.lpState2;
       }
       return out;
     }

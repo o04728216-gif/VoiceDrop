@@ -2,6 +2,82 @@ import { getDeviceId } from './deviceSession';
 
 const DEFAULT_SAMPLE_RATE = 16000;
 const MIC_FRAME_SAMPLES_16K = 320; // 20ms @ 16kHz mono PCM16 (640 bytes)
+const PLAY_RING_CAPACITY = DEFAULT_SAMPLE_RATE * 2; // 2.0s circular Float32 jitter buffer
+
+/**
+ * Tiny stateful Direct Form I biquad filter for browser mic anti-aliasing & DC/rumble removal.
+ */
+class BrowserBiquad {
+  private readonly b0: number;
+  private readonly b1: number;
+  private readonly b2: number;
+  private readonly a1: number;
+  private readonly a2: number;
+  private x1 = 0;
+  private x2 = 0;
+  private y1 = 0;
+  private y2 = 0;
+
+  constructor(b0: number, b1: number, b2: number, a1: number, a2: number) {
+    this.b0 = b0;
+    this.b1 = b1;
+    this.b2 = b2;
+    this.a1 = a1;
+    this.a2 = a2;
+  }
+
+  public static lowPass(sampleRate: number, cutoffHz: number, q = Math.SQRT1_2): BrowserBiquad {
+    const safeCutoff = Math.max(40, Math.min(cutoffHz, sampleRate * 0.48));
+    const w0 = (2 * Math.PI * safeCutoff) / sampleRate;
+    const cosW0 = Math.cos(w0);
+    const alpha = Math.sin(w0) / (2 * q);
+    const a0 = 1 + alpha;
+    return new BrowserBiquad(
+      ((1 - cosW0) / 2) / a0,
+      (1 - cosW0) / a0,
+      ((1 - cosW0) / 2) / a0,
+      (-2 * cosW0) / a0,
+      (1 - alpha) / a0
+    );
+  }
+
+  public static highPass(sampleRate: number, cutoffHz: number, q = Math.SQRT1_2): BrowserBiquad {
+    const safeCutoff = Math.max(20, Math.min(cutoffHz, sampleRate * 0.45));
+    const w0 = (2 * Math.PI * safeCutoff) / sampleRate;
+    const cosW0 = Math.cos(w0);
+    const alpha = Math.sin(w0) / (2 * q);
+    const a0 = 1 + alpha;
+    return new BrowserBiquad(
+      ((1 + cosW0) / 2) / a0,
+      -(1 + cosW0) / a0,
+      ((1 + cosW0) / 2) / a0,
+      (-2 * cosW0) / a0,
+      (1 - alpha) / a0
+    );
+  }
+
+  public process(x: number): number {
+    const y =
+      this.b0 * x +
+      this.b1 * this.x1 +
+      this.b2 * this.x2 -
+      this.a1 * this.y1 -
+      this.a2 * this.y2;
+    this.x2 = this.x1;
+    this.x1 = x;
+    this.y2 = this.y1;
+    this.y1 = Number.isFinite(y) ? y : 0;
+    return this.y1;
+  }
+}
+
+function cleanSoftLimit(sample: number, knee = 0.65, ceiling = 0.85): number {
+  const abs = Math.abs(sample);
+  if (abs <= knee) return sample;
+  const headroom = Math.max(0.01, ceiling - knee);
+  const limited = knee + headroom * Math.tanh((abs - knee) / headroom);
+  return sample < 0 ? -limited : limited;
+}
 
 export interface LiveAudioMonitorCallbacks {
   onStatusChange?: (state: {
@@ -16,19 +92,35 @@ export interface LiveAudioMonitorCallbacks {
 
 /**
  * Full-duplex browser Web Audio bridge for real-time 2-way calls over /api/call/audio-monitor:
- *   - Listen Live: plays 16kHz mono PCM16 recipient voice with smooth jitter buffering
- *   - Send My Mic: captures browser microphone (with echo cancellation & noise suppression),
- *     downsamples cleanly to 16kHz PCM16 20ms frames, and streams live into the call
+ *   - Listen Live: continuous circular ring-buffer playback pulled by a single hardware-clocked
+ *     audio processor with Catmull-Rom cubic upsampling, 140ms jitter cushion, and click-free underrun fade
+ *   - Talk Live: steady ~21ms microphone capture with echo cancellation, 110Hz HPF, 3.6kHz Butterworth LPF,
+ *     and thresholded soft-limiting streamed cleanly as 20ms 16kHz PCM16 frames
  */
 export class LiveAudioMonitor {
   private ws: WebSocket | null = null;
   private playCtx: AudioContext | null = null;
+  private playNode: ScriptProcessorNode | null = null;
+  private playKeepAliveSource: ConstantSourceNode | null = null;
+  private playKeepAliveGain: GainNode | null = null;
+
+  // Continuous playback ring buffer (zero per-packet AudioBufferSourceNode allocations!)
+  private playRing = new Float32Array(PLAY_RING_CAPACITY);
+  private playReadPos = 0; // Fractional sample position inside playRing
+  private playWritePos = 0; // Integer sample index inside playRing
+  private playBufferedSamples = 0;
+  private playPrimed = false;
+  private playLastOut = 0;
+  private playFadeInRemaining = 0;
+  private playFadeInTotal = 1;
+  private playFadeFrom = 0;
+
   private micCtx: AudioContext | null = null;
   private micStream: MediaStream | null = null;
   private micSource: MediaStreamAudioSourceNode | null = null;
   private micProcessor: ScriptProcessorNode | null = null;
   private micMuteGain: GainNode | null = null;
-  private nextPlayTime = 0;
+
   private sampleRate = DEFAULT_SAMPLE_RATE;
   private callId = '';
   private stopped = false;
@@ -39,12 +131,10 @@ export class LiveAudioMonitor {
   private wantMicAfterOpen = false;
   private micResamplePos = 0;
   private micPrevSample = 0;
-  private micLpState = 0;
+  private micHp: BrowserBiquad | null = null;
+  private micLp: BrowserBiquad | null = null;
   private micLastLevelEmitAt = 0;
   private micPending16k: number[] = [];
-  private lastPlaySample = 0;
-  private playPrevSample = 0;
-  private playFracPos = 0;
   private callbacks: LiveAudioMonitorCallbacks;
 
   constructor(callbacks: LiveAudioMonitorCallbacks = {}) {
@@ -60,8 +150,19 @@ export class LiveAudioMonitor {
     });
   }
 
+  private resetPlayBuffer(): void {
+    this.playRing.fill(0);
+    this.playReadPos = 0;
+    this.playWritePos = 0;
+    this.playBufferedSamples = 0;
+    this.playPrimed = false;
+    this.playLastOut = 0;
+    this.playFadeInRemaining = 0;
+    this.playFadeFrom = 0;
+  }
+
   private ensurePlayContext(): AudioContext | null {
-    if (this.playCtx) {
+    if (this.playCtx && this.playNode) {
       if (this.playCtx.state === 'suspended') {
         void this.playCtx.resume().catch(() => {});
       }
@@ -71,24 +172,155 @@ export class LiveAudioMonitor {
       const AudioCtxCtor =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      this.playCtx = new AudioCtxCtor();
-      if (this.playCtx.state === 'suspended') {
-        void this.playCtx.resume().catch(() => {});
+      const ctx = new AudioCtxCtor();
+      if (ctx.state === 'suspended') {
+        void ctx.resume().catch(() => {});
       }
-      this.nextPlayTime = this.playCtx.currentTime + 0.11;
-      return this.playCtx;
+
+      // Single continuous pull node keeps hardware clock locked with zero GC or seam clicks
+      const node = ctx.createScriptProcessor(1024, 1, 1);
+      const keepAliveGain = ctx.createGain();
+      keepAliveGain.gain.value = 0;
+      let keepAliveSource: ConstantSourceNode | null = null;
+      if (typeof ctx.createConstantSource === 'function') {
+        keepAliveSource = ctx.createConstantSource();
+        keepAliveSource.offset.value = 0;
+        keepAliveSource.connect(keepAliveGain);
+        keepAliveSource.start();
+      }
+
+      node.onaudioprocess = (ev) => {
+        const out = ev.outputBuffer.getChannelData(0);
+        if (!out || out.length === 0) return;
+
+        if (this.stopped || !this.listening) {
+          this.decayToSilence(out);
+          return;
+        }
+
+        const srcRate = this.sampleRate || DEFAULT_SAMPLE_RATE;
+        const dstRate = ctx.sampleRate || srcRate;
+        const step = srcRate / dstRate;
+
+        // Wait for calm 140ms cushion on start or after genuine empty underrun
+        const primeSamples = Math.round(srcRate * 0.14);
+        if (!this.playPrimed) {
+          if (this.playBufferedSamples >= primeSamples) {
+            this.playPrimed = true;
+            this.playFadeFrom = this.playLastOut;
+            this.playFadeInTotal = Math.max(16, Math.round(dstRate * 0.004));
+            this.playFadeInRemaining = this.playFadeInTotal;
+          } else {
+            this.decayToSilence(out);
+            return;
+          }
+        }
+
+        for (let i = 0; i < out.length; i++) {
+          // Keep at least 2 samples ahead for Catmull-Rom cubic interpolation
+          if (this.playBufferedSamples < 3) {
+            // Genuine underrun: decay gently to zero with zero click and re-prime
+            this.playPrimed = false;
+            this.playLastOut *= 0.985;
+            out[i] = Math.abs(this.playLastOut) < 0.0002 ? 0 : this.playLastOut;
+            continue;
+          }
+
+          const idx1 = Math.floor(this.playReadPos);
+          const t = this.playReadPos - idx1;
+          const p0 = this.playRing[(idx1 - 1 + PLAY_RING_CAPACITY) % PLAY_RING_CAPACITY];
+          const p1 = this.playRing[idx1 % PLAY_RING_CAPACITY];
+          const p2 = this.playRing[(idx1 + 1) % PLAY_RING_CAPACITY];
+          const p3 = this.playRing[(idx1 + 2) % PLAY_RING_CAPACITY];
+
+          const a0 = -0.5 * p0 + 1.5 * p1 - 1.5 * p2 + 0.5 * p3;
+          const a1 = p0 - 2.5 * p1 + 2.0 * p2 - 0.5 * p3;
+          const a2 = -0.5 * p0 + 0.5 * p2;
+          let sample = ((a0 * t + a1) * t + a2) * t + p1;
+
+          if (this.playFadeInRemaining > 0) {
+            const progress = 1 - (this.playFadeInRemaining - 1) / this.playFadeInTotal;
+            const w = 0.5 - 0.5 * Math.cos(Math.PI * progress);
+            sample = this.playFadeFrom * (1 - w) + sample * w;
+            this.playFadeInRemaining -= 1;
+          }
+
+          out[i] = Math.max(-1, Math.min(1, sample));
+          this.playLastOut = out[i];
+
+          const prevFloor = idx1;
+          this.playReadPos += step;
+          if (this.playReadPos >= PLAY_RING_CAPACITY) {
+            this.playReadPos -= PLAY_RING_CAPACITY;
+          }
+          const newFloor = Math.floor(this.playReadPos);
+          const consumed =
+            newFloor >= prevFloor
+              ? newFloor - prevFloor
+              : PLAY_RING_CAPACITY - prevFloor + newFloor;
+          if (consumed > 0) {
+            this.playBufferedSamples = Math.max(0, this.playBufferedSamples - consumed);
+          }
+        }
+      };
+
+      keepAliveGain.connect(node);
+      node.connect(ctx.destination);
+
+      this.playCtx = ctx;
+      this.playNode = node;
+      this.playKeepAliveGain = keepAliveGain;
+      this.playKeepAliveSource = keepAliveSource;
+      return ctx;
     } catch {
       return null;
     }
+  }
+
+  private decayToSilence(out: Float32Array): void {
+    let last = this.playLastOut;
+    for (let i = 0; i < out.length; i++) {
+      if (Math.abs(last) < 0.0002) {
+        out[i] = 0;
+        last = 0;
+      } else {
+        last *= 0.985;
+        out[i] = last;
+      }
+    }
+    this.playLastOut = last;
+  }
+
+  private teardownPlayNodes(): void {
+    try {
+      if (this.playNode) {
+        this.playNode.onaudioprocess = null;
+        this.playNode.disconnect();
+      }
+    } catch {}
+    try {
+      this.playKeepAliveSource?.stop();
+      this.playKeepAliveSource?.disconnect();
+    } catch {}
+    try {
+      this.playKeepAliveGain?.disconnect();
+    } catch {}
+    if (this.playCtx) {
+      const ctx = this.playCtx;
+      this.playCtx = null;
+      void ctx.close().catch(() => {});
+    }
+    this.playNode = null;
+    this.playKeepAliveGain = null;
+    this.playKeepAliveSource = null;
+    this.resetPlayBuffer();
   }
 
   public start(callId: string, options?: { listen?: boolean }): void {
     if (!callId || typeof window === 'undefined') return;
     if (this.ws && this.callId === callId && !this.stopped) {
       if (options?.listen !== undefined) {
-        this.listening = options.listen;
-        if (this.listening) this.ensurePlayContext();
-        this.emitStatus();
+        this.setListening(options.listen);
       }
       return;
     }
@@ -153,7 +385,7 @@ export class LiveAudioMonitor {
         }
 
         if (this.listening && event.data instanceof ArrayBuffer) {
-          this.playPcm16Buffer(event.data);
+          this.enqueuePcm16Buffer(event.data);
         }
       };
 
@@ -178,10 +410,10 @@ export class LiveAudioMonitor {
   public setListening(enabled: boolean): void {
     this.listening = enabled;
     if (enabled) {
+      this.resetPlayBuffer();
       this.ensurePlayContext();
-      if (this.playCtx) {
-        this.nextPlayTime = this.playCtx.currentTime + 0.11;
-      }
+    } else {
+      this.resetPlayBuffer();
     }
     this.emitStatus();
   }
@@ -235,18 +467,17 @@ export class LiveAudioMonitor {
       }
 
       const source = micCtx.createMediaStreamSource(stream);
-      // 2048 samples (~42.6ms @ 48kHz) prevents React/GC main-thread hiccups from starving mic audio
-      const processor = micCtx.createScriptProcessor(2048, 1, 1);
+      // 1024 samples (~21.3ms @ 48kHz) streams ~1 steady frame per callback instead of 42ms double-bursts!
+      const processor = micCtx.createScriptProcessor(1024, 1, 1);
       const muteGain = micCtx.createGain();
       muteGain.gain.value = 0; // Keep graph alive without echoing your own mic into your speakers!
 
       const inputRate = micCtx.sampleRate || 48000;
       const ratio = inputRate / DEFAULT_SAMPLE_RATE;
-      const lpCutoffHz = 6200;
-      const lpAlpha = Math.min(1, (2 * Math.PI * lpCutoffHz) / (inputRate + 2 * Math.PI * lpCutoffHz));
+      this.micHp = BrowserBiquad.highPass(inputRate, 110);
+      this.micLp = BrowserBiquad.lowPass(inputRate, 3600);
       this.micResamplePos = 0;
       this.micPrevSample = 0;
-      this.micLpState = 0;
       this.micLastLevelEmitAt = 0;
       this.micPending16k = [];
 
@@ -270,14 +501,16 @@ export class LiveAudioMonitor {
           this.callbacks.onMicLevel?.(Math.min(1, rms * 4.5));
         }
 
-        // Smooth continuous anti-aliasing low-pass (~6.2kHz) before downsampling
+        // Stateful telephony conditioning (110Hz HPF strips pops/rumble; 3.6kHz Butterworth LPF kills aliasing)
         const filtered = new Float32Array(input.length);
-        let lp = this.micLpState;
+        const hp = this.micHp;
+        const lp = this.micLp;
         for (let i = 0; i < input.length; i++) {
-          lp += lpAlpha * (input[i] - lp);
-          filtered[i] = lp;
+          let s = input[i];
+          if (hp) s = hp.process(s);
+          if (lp) s = lp.process(s);
+          filtered[i] = s;
         }
-        this.micLpState = lp;
 
         // Carry previous boundary sample across callbacks for click-free linear interpolation
         let pos = this.micResamplePos;
@@ -287,9 +520,8 @@ export class LiveAudioMonitor {
           const s0 = idx === 0 ? this.micPrevSample : filtered[idx - 1];
           const s1 = filtered[idx];
           const interp = s0 + (s1 - s0) * frac;
-          // Gentle soft-limiter prevents harsh digital clipping cracks on loud syllables
-          const soft = Math.tanh(interp * 1.15);
-          this.micPending16k.push(Math.max(-32768, Math.min(32767, Math.round(soft * 32767))));
+          const clean = cleanSoftLimit(interp, 0.65, 0.85);
+          this.micPending16k.push(Math.max(-32768, Math.min(32767, Math.round(clean * 32767))));
           pos += ratio;
         }
         this.micResamplePos = pos - filtered.length;
@@ -385,76 +617,45 @@ export class LiveAudioMonitor {
     this.micPending16k = [];
     this.micResamplePos = 0;
     this.micPrevSample = 0;
-    this.micLpState = 0;
+    this.micHp = null;
+    this.micLp = null;
   }
 
-  private playPcm16Buffer(raw: ArrayBuffer): void {
-    if (!this.playCtx || this.stopped || raw.byteLength < 2) return;
-    if (this.playCtx.state === 'suspended') {
+  private enqueuePcm16Buffer(raw: ArrayBuffer): void {
+    if (this.stopped || raw.byteLength < 2) return;
+    if (!this.playCtx) {
+      this.ensurePlayContext();
+    } else if (this.playCtx.state === 'suspended') {
       void this.playCtx.resume().catch(() => {});
     }
 
     const int16 = new Int16Array(raw, 0, Math.floor(raw.byteLength / 2));
     if (int16.length === 0) return;
 
-    // Continuously resample incoming 16kHz audio to the hardware native rate (44.1kHz/48kHz)
-    // carrying boundary state across every packet so browser resamplers never tick every 20ms
-    const dstRate = this.playCtx.sampleRate || this.sampleRate;
     const srcRate = this.sampleRate || DEFAULT_SAMPLE_RATE;
-    let channelData: Float32Array;
-    let audioBuffer: AudioBuffer;
+    const maxBufferSamples = Math.round(srcRate * 0.48); // 480ms ceiling
+    const targetTrimSamples = Math.round(srcRate * 0.22); // 220ms calm cushion after extreme stall
 
-    if (dstRate === srcRate) {
-      audioBuffer = this.playCtx.createBuffer(1, int16.length, dstRate);
-      channelData = audioBuffer.getChannelData(0);
-      for (let i = 0; i < int16.length; i++) {
-        channelData[i] = int16[i] / 32768;
-      }
-      this.playPrevSample = channelData[channelData.length - 1];
-      this.playFracPos = 0;
-    } else {
-      const step = srcRate / dstRate;
-      const outSamples: number[] = [];
-      let pos = this.playFracPos;
-      while (pos < int16.length) {
-        const idx = Math.floor(pos);
-        const frac = pos - idx;
-        const s0 = idx === 0 ? this.playPrevSample : int16[idx - 1] / 32768;
-        const s1 = int16[idx] / 32768;
-        outSamples.push(s0 + (s1 - s0) * frac);
-        pos += step;
-      }
-      this.playFracPos = pos - int16.length;
-      this.playPrevSample = int16[int16.length - 1] / 32768;
-      if (outSamples.length === 0) return;
-
-      audioBuffer = this.playCtx.createBuffer(1, outSamples.length, dstRate);
-      channelData = audioBuffer.getChannelData(0);
-      channelData.set(outSamples);
-    }
-
-    const now = this.playCtx.currentTime;
-    // Smooth live jitter cushion: 110ms target, absorbs real internet/proxy jitter (15ms..360ms) with zero crackling
-    const wasOverflow = this.nextPlayTime > now + 0.36;
-    const needsResync = this.nextPlayTime < now + 0.015 || wasOverflow;
-    if (needsResync) {
-      this.nextPlayTime = now + 0.11;
-      // Apply a tiny 3ms cosine fade-in from the previous sample to completely eliminate gap/resync clicks
-      const fadeSamples = Math.min(Math.round(dstRate * 0.003), channelData.length);
-      const startLevel = wasOverflow ? this.lastPlaySample : 0;
-      for (let i = 0; i < fadeSamples; i++) {
-        const t = (i + 1) / fadeSamples;
-        const w = 0.5 - 0.5 * Math.cos(Math.PI * t);
-        channelData[i] = startLevel * (1 - w) + channelData[i] * w;
+    for (let i = 0; i < int16.length; i++) {
+      this.playRing[this.playWritePos] = int16[i] / 32768;
+      this.playWritePos = (this.playWritePos + 1) % PLAY_RING_CAPACITY;
+      if (this.playBufferedSamples < PLAY_RING_CAPACITY - 4) {
+        this.playBufferedSamples += 1;
+      } else {
+        this.playReadPos = (this.playReadPos + 1) % PLAY_RING_CAPACITY;
       }
     }
-    this.lastPlaySample = channelData[channelData.length - 1];
 
-    const source = this.playCtx.createBufferSource();
-    source.buffer = audioBuffer;
-    source.connect(this.playCtx.destination);
-    source.start(this.nextPlayTime);
-    this.nextPlayTime += audioBuffer.duration;
+    // If a network stall dumped a huge burst (>480ms), glide read pointer forward with a 10ms crossfade
+    if (this.playBufferedSamples > maxBufferSamples) {
+      const skip = this.playBufferedSamples - targetTrimSamples;
+      this.playReadPos = (this.playReadPos + skip) % PLAY_RING_CAPACITY;
+      this.playBufferedSamples -= skip;
+      const dstRate = this.playCtx?.sampleRate || srcRate;
+      this.playFadeFrom = this.playLastOut;
+      this.playFadeInTotal = Math.max(32, Math.round(dstRate * 0.01));
+      this.playFadeInRemaining = this.playFadeInTotal;
+    }
   }
 
   public stop(): void {
@@ -473,15 +674,7 @@ export class LiveAudioMonitor {
       } catch {}
       this.ws = null;
     }
-    if (this.playCtx) {
-      const ctx = this.playCtx;
-      this.playCtx = null;
-      void ctx.close().catch(() => {});
-    }
-    this.nextPlayTime = 0;
-    this.lastPlaySample = 0;
-    this.playPrevSample = 0;
-    this.playFracPos = 0;
+    this.teardownPlayNodes();
     this.callId = '';
     this.emitStatus();
   }

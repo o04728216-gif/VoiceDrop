@@ -11,6 +11,9 @@ import * as FonosterSDK from '@fonoster/sdk';
 import {
   synthesizeTelephonyAudio,
   computeFrameRms,
+  BiquadFilter,
+  cleanSoftLimit,
+  mulawToLinear,
   type TelephonyCodec,
   type TelephonyRate,
 } from './tts.ts';
@@ -102,13 +105,23 @@ export interface FonosterSessionState {
   amdResolved: boolean;
   playbackEpoch: number;
   isInterruptible: boolean;
+  isStreamingAudio?: boolean;
   hasSentAudio: boolean;
   dtmfSeen?: boolean;
   liveMicActive?: boolean;
   liveMicRemainder?: Buffer;
   liveMicPcmRemainder?: Buffer;
   liveMicQueue?: Buffer[];
-  liveMicPacerTimer?: ReturnType<typeof setInterval>;
+  liveMicPacerTimer?: ReturnType<typeof setTimeout>;
+  liveMicPrebuffered?: boolean;
+  liveMicInUnderrun?: boolean;
+  liveMicLastSample?: number;
+  liveMicNextFrameNs?: bigint;
+  liveMicHp?: BiquadFilter;
+  liveMicLp1?: BiquadFilter;
+  liveMicLp2?: BiquadFilter;
+  liveMicFracPos?: number;
+  liveMicPrevSample?: number;
   holdMusicActive?: boolean;
   holdMusicEpoch?: number;
   amdFallbackTimer?: ReturnType<typeof setTimeout>;
@@ -1533,6 +1546,33 @@ function sleepMs(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+const FRAME_NS_20MS = 20_000_000n;
+const MIN_PACED_GAP_MS = 12;
+
+/**
+ * Sleeps until a monotonic hrtime target without bursting catch-up packets after event-loop stalls.
+ * Returns the updated next-frame monotonic timestamp.
+ */
+async function paceNextFrameNs(prevTargetNs: bigint, frameMs = 20): Promise<bigint> {
+  const frameNs = BigInt(frameMs) * 1_000_000n;
+  let targetNs = prevTargetNs + frameNs;
+  const nowNs = process.hrtime.bigint();
+  const waitMs = Number(targetNs - nowNs) / 1_000_000;
+
+  if (waitMs > 1.5) {
+    await sleepMs(waitMs);
+    return targetNs;
+  }
+  if (waitMs < -40) {
+    // Container/event-loop stall: re-anchor cleanly with a calm gap instead of bursting frames
+    await sleepMs(MIN_PACED_GAP_MS);
+    return process.hrtime.bigint();
+  }
+  // Never dump 2+ frames in the same tick; yield briefly so RTP gateways see steady spacing
+  await sleepMs(MIN_PACED_GAP_MS);
+  return process.hrtime.bigint();
+}
+
 function clearFonosterAmdTimers(state?: FonosterSessionState | null): void {
   if (!state) return;
   if (state.amdFallbackTimer) {
@@ -1616,15 +1656,16 @@ export async function startFonosterHoldMusic(
   const myEpoch = (state.playbackEpoch += 1);
   state.holdMusicActive = true;
   state.holdMusicEpoch = myEpoch;
+  state.isStreamingAudio = true;
   state.isInterruptible = true;
   options?.onStateChange?.(true);
 
   const track = getHoldMusicTrack(state.transport.codec, state.transport.sampleRate);
   const frameMs = 20;
-  const prebufferFrames = 4;
+  const prebufferFrames = 2;
   let frameIdx = 0;
   let sentCount = 0;
-  let nextFrameAt = Date.now();
+  let lastFrameNs = process.hrtime.bigint();
 
   try {
     while (
@@ -1653,16 +1694,11 @@ export async function startFonosterHoldMusic(
 
       if (sentCount >= prebufferFrames) {
         if (sentCount === prebufferFrames) {
-          nextFrameAt = Date.now() + frameMs;
+          lastFrameNs = process.hrtime.bigint();
+          await sleepMs(frameMs);
+          lastFrameNs += BigInt(frameMs) * 1_000_000n;
         } else {
-          nextFrameAt += frameMs;
-        }
-        const now = Date.now();
-        const waitMs = nextFrameAt - now;
-        if (waitMs > 1) {
-          await sleepMs(waitMs);
-        } else if (waitMs < -60) {
-          nextFrameAt = now;
+          lastFrameNs = await paceNextFrameNs(lastFrameNs, frameMs);
         }
       }
     }
@@ -1672,6 +1708,9 @@ export async function startFonosterHoldMusic(
       state.holdMusicActive = false;
       state.holdMusicEpoch = undefined;
       options?.onStateChange?.(false);
+    }
+    if (state.playbackEpoch === myEpoch) {
+      state.isStreamingAudio = false;
     }
   }
 }
@@ -1712,12 +1751,82 @@ function linearToMuLaw(sample: number): number {
 
 function clearLiveMicPacer(state: FonosterSessionState): void {
   if (state.liveMicPacerTimer) {
-    clearInterval(state.liveMicPacerTimer);
+    clearTimeout(state.liveMicPacerTimer);
     state.liveMicPacerTimer = undefined;
   }
   state.liveMicQueue = undefined;
   state.liveMicRemainder = undefined;
   state.liveMicPcmRemainder = undefined;
+  state.liveMicPrebuffered = false;
+  state.liveMicInUnderrun = false;
+  state.liveMicLastSample = 0;
+  state.liveMicNextFrameNs = undefined;
+  state.liveMicHp = undefined;
+  state.liveMicLp1 = undefined;
+  state.liveMicLp2 = undefined;
+  state.liveMicFracPos = 0;
+  state.liveMicPrevSample = 0;
+}
+
+function applyFrameFadeIn(
+  frame: Buffer,
+  codec: TelephonyCodec,
+  sampleRate: number,
+  fromSample: number,
+  fadeMs = 4
+): void {
+  const sampleCount = codec === 'pcmu' ? frame.length : frame.length >> 1;
+  const fadeSamples = Math.min(sampleCount, Math.max(8, Math.round((sampleRate * fadeMs) / 1000)));
+  if (codec === 'pcmu') {
+    for (let i = 0; i < fadeSamples; i++) {
+      const t = (i + 1) / fadeSamples;
+      const w = 0.5 - 0.5 * Math.cos(Math.PI * t);
+      const cur = mulawToLinear(frame[i]);
+      const blended = fromSample * (1 - w) + cur * w;
+      frame[i] = linearToMuLaw(blended);
+    }
+  } else {
+    for (let i = 0; i < fadeSamples; i++) {
+      const t = (i + 1) / fadeSamples;
+      const w = 0.5 - 0.5 * Math.cos(Math.PI * t);
+      const cur = frame.readInt16LE(i * 2);
+      const blended = Math.max(-32768, Math.min(32767, Math.round(fromSample * (1 - w) + cur * w)));
+      frame.writeInt16LE(blended, i * 2);
+    }
+  }
+}
+
+function readFrameLastSample(frame: Buffer, codec: TelephonyCodec): number {
+  if (!frame || frame.length < 1) return 0;
+  if (codec === 'pcmu') {
+    return mulawToLinear(frame[frame.length - 1]);
+  }
+  return frame.length >= 2 ? frame.readInt16LE(frame.length - 2) : 0;
+}
+
+function buildSilenceFadeFrame(
+  frameBytes: number,
+  codec: TelephonyCodec,
+  fromSample: number
+): Buffer {
+  if (Math.abs(fromSample) < 16) {
+    return Buffer.alloc(frameBytes, codec === 'pcmu' ? 0xff : 0x00);
+  }
+  const out = Buffer.alloc(frameBytes, codec === 'pcmu' ? 0xff : 0x00);
+  const sampleCount = codec === 'pcmu' ? frameBytes : frameBytes >> 1;
+  // Cosine fade to exact zero over the first half of the 20ms frame (10ms)
+  const fadeLen = Math.max(8, sampleCount >> 1);
+  for (let i = 0; i < fadeLen; i++) {
+    const t = (i + 1) / fadeLen;
+    const w = 0.5 + 0.5 * Math.cos(Math.PI * t);
+    const val = fromSample * w;
+    if (codec === 'pcmu') {
+      out[i] = linearToMuLaw(val);
+    } else {
+      out.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(val))), i * 2);
+    }
+  }
+  return out;
 }
 
 /**
@@ -1735,14 +1844,98 @@ export function setFonosterLiveMicActive(callId: string, active: boolean): boole
     state.amdResolved = true;
     state.greetStarted = true;
     stopFonosterPlayback(callId);
+    // Stateful telephony conditioning filters persist across every mic packet (zero aliasing/rumble)
+    state.liveMicHp = BiquadFilter.highPass(16000, 110);
+    state.liveMicLp1 = BiquadFilter.lowPass(16000, 3200, 0.5411961);
+    state.liveMicLp2 = BiquadFilter.lowPass(16000, 3200, 1.3065630);
+    state.liveMicPrebuffered = false;
+    state.liveMicInUnderrun = false;
+    state.liveMicLastSample = 0;
+    state.liveMicFracPos = 0;
+    state.liveMicPrevSample = 0;
   }
   return true;
 }
 
+function scheduleLiveMicTick(callId: string, state: FonosterSessionState): void {
+  if (state.transport.ended || !state.liveMicActive) {
+    clearLiveMicPacer(state);
+    return;
+  }
+
+  const codec = state.transport.codec;
+  const targetRate = codec === 'pcmu' ? 8000 : state.transport.sampleRate || 8000;
+  const bytesPerSample = codec === 'pcmu' ? 1 : 2;
+  const frameBytes = Math.round((targetRate * 20) / 1000) * bytesPerSample;
+
+  const nowNs = process.hrtime.bigint();
+  if (!state.liveMicNextFrameNs) {
+    state.liveMicNextFrameNs = nowNs;
+  }
+
+  const queue = state.liveMicQueue || [];
+  let frameToSend: Buffer | null = null;
+
+  if (!state.liveMicPrebuffered) {
+    // Wait for a calm cushion (80ms initial, 40ms after underrun) so browser/proxy jitter never starves audio
+    const requiredFrames = state.liveMicInUnderrun ? 2 : 4;
+    if (queue.length >= requiredFrames) {
+      state.liveMicPrebuffered = true;
+      frameToSend = queue.shift()!;
+      if (state.liveMicInUnderrun) {
+        applyFrameFadeIn(frameToSend, codec, targetRate, state.liveMicLastSample || 0, 4);
+        state.liveMicInUnderrun = false;
+      } else {
+        applyFrameFadeIn(frameToSend, codec, targetRate, 0, 3);
+      }
+    } else if (state.liveMicInUnderrun) {
+      // Keep carrier RTP jitter buffer smoothly locked with comfort silence
+      frameToSend = Buffer.alloc(frameBytes, codec === 'pcmu' ? 0xff : 0x00);
+    }
+  } else if (queue.length > 0) {
+    frameToSend = queue.shift()!;
+  } else {
+    // Genuine underrun: smoothly fade last sample to zero and stay locked with comfort silence
+    frameToSend = buildSilenceFadeFrame(frameBytes, codec, state.liveMicLastSample || 0);
+    state.liveMicLastSample = 0;
+    state.liveMicInUnderrun = true;
+    state.liveMicPrebuffered = false;
+  }
+
+  if (frameToSend) {
+    if (!state.liveMicInUnderrun) {
+      state.liveMicLastSample = readFrameLastSample(frameToSend, codec);
+    }
+    try {
+      state.hasSentAudio = true;
+      state.transport.sendAudioFrame(frameToSend);
+    } catch (err) {
+      console.error(`[Fonoster Live Mic] Failed sending mic frame for ${callId}:`, err);
+      clearLiveMicPacer(state);
+      return;
+    }
+  }
+
+  // Self-correcting monotonic 20.0ms schedule (re-anchors calmly on stalls > 40ms)
+  state.liveMicNextFrameNs += FRAME_NS_20MS;
+  const afterNs = process.hrtime.bigint();
+  let delayMs = Number(state.liveMicNextFrameNs - afterNs) / 1_000_000;
+  if (delayMs < -40) {
+    state.liveMicNextFrameNs = afterNs;
+    delayMs = 20;
+  } else if (delayMs < 4) {
+    delayMs = 4;
+  }
+
+  state.liveMicPacerTimer = setTimeout(() => {
+    scheduleLiveMicTick(callId, state);
+  }, delayMs);
+}
+
 /**
  * Encodes 16kHz mono PCM16 frames from the operator's browser microphone into the call's
- * negotiated telephony format (8kHz u-law or PCM16) and drains exact 20ms frames steadily
- * without dumping bursts into the carrier jitter buffer.
+ * negotiated telephony format (8kHz u-law or PCM16) using stateful 4th-order Butterworth
+ * anti-alias filtering and drains exact 20ms monotonic frames with comfort silence on underrun.
  */
 export function injectOperatorAudioFrame(callId: string, pcm16kBuffer: Buffer): boolean {
   const state = activeFonosterCalls.get(callId);
@@ -1768,38 +1961,68 @@ export function injectOperatorAudioFrame(callId: string, pcm16kBuffer: Buffer): 
   const inPcm = rawCombined.subarray(0, alignedBytes);
   const inSampleCount = alignedBytes >> 1;
 
+  // Apply continuous stateful bandpass conditioning (110Hz HPF + 4th-order 3.2kHz Butterworth LPF)
+  // before downsampling to 8kHz so sibilants never alias into digital crackle on phone lines
+  const hp = state.liveMicHp;
+  const lp1 = state.liveMicLp1;
+  const lp2 = state.liveMicLp2;
+  const ceiling = codec === 'pcmu' ? 0.80 : 0.88;
+  const knee = codec === 'pcmu' ? 0.60 : 0.72;
+  const conditioned = new Float32Array(inSampleCount);
+  for (let i = 0; i < inSampleCount; i++) {
+    let s = inPcm.readInt16LE(i * 2) / 32768;
+    if (needsPair) {
+      if (hp) s = hp.process(s);
+      if (lp1) s = lp1.process(s);
+      if (lp2) s = lp2.process(s);
+    }
+    conditioned[i] = cleanSoftLimit(s, knee, ceiling);
+  }
+
   let encoded: Buffer;
   if (codec === 'pcmu') {
-    // 16kHz -> 8kHz anti-alias 2-tap average + exact G.711 u-law encode
     const outCount = inSampleCount >> 1;
     encoded = Buffer.allocUnsafe(outCount);
     for (let i = 0; i < outCount; i++) {
-      const s0 = inPcm.readInt16LE(i * 4);
-      const s1 = inPcm.readInt16LE(i * 4 + 2);
-      encoded[i] = linearToMuLaw((s0 + s1) * 0.5);
+      const s = (conditioned[i * 2] + conditioned[i * 2 + 1]) * 0.5;
+      const int16 = s < 0 ? Math.round(s * 32768) : Math.round(s * 32767);
+      encoded[i] = linearToMuLaw(int16);
     }
   } else if (targetRate === 16000) {
-    encoded = inPcm;
+    encoded = Buffer.allocUnsafe(inSampleCount * 2);
+    for (let i = 0; i < inSampleCount; i++) {
+      const int16 = conditioned[i] < 0 ? Math.round(conditioned[i] * 32768) : Math.round(conditioned[i] * 32767);
+      encoded.writeInt16LE(Math.max(-32768, Math.min(32767, int16)), i * 2);
+    }
   } else if (targetRate === 8000) {
     const outCount = inSampleCount >> 1;
     encoded = Buffer.allocUnsafe(outCount * 2);
     for (let i = 0; i < outCount; i++) {
-      const s0 = inPcm.readInt16LE(i * 4);
-      const s1 = inPcm.readInt16LE(i * 4 + 2);
-      encoded.writeInt16LE(Math.round((s0 + s1) * 0.5), i * 2);
+      const s = (conditioned[i * 2] + conditioned[i * 2 + 1]) * 0.5;
+      const int16 = s < 0 ? Math.round(s * 32768) : Math.round(s * 32767);
+      encoded.writeInt16LE(Math.max(-32768, Math.min(32767, int16)), i * 2);
     }
   } else {
-    // 16kHz -> 24kHz linear interpolation
+    // 16kHz -> 24kHz continuous boundary-carrying interpolation
     const ratio = 16000 / targetRate;
-    const outCount = Math.floor(inSampleCount / ratio);
-    encoded = Buffer.allocUnsafe(outCount * 2);
-    for (let i = 0; i < outCount; i++) {
-      const pos = i * ratio;
+    const outArr: number[] = [];
+    let pos = state.liveMicFracPos || 0;
+    const prev = state.liveMicPrevSample || 0;
+    while (pos < inSampleCount) {
       const idx = Math.floor(pos);
       const frac = pos - idx;
-      const s0 = inPcm.readInt16LE(Math.min(idx, inSampleCount - 1) * 2);
-      const s1 = inPcm.readInt16LE(Math.min(idx + 1, inSampleCount - 1) * 2);
-      encoded.writeInt16LE(Math.round(s0 + (s1 - s0) * frac), i * 2);
+      const s0 = idx === 0 ? prev : conditioned[idx - 1];
+      const s1 = conditioned[idx];
+      const interp = s0 + (s1 - s0) * frac;
+      const int16 = interp < 0 ? Math.round(interp * 32768) : Math.round(interp * 32767);
+      outArr.push(Math.max(-32768, Math.min(32767, int16)));
+      pos += ratio;
+    }
+    state.liveMicFracPos = pos - inSampleCount;
+    state.liveMicPrevSample = conditioned[inSampleCount - 1];
+    encoded = Buffer.allocUnsafe(outArr.length * 2);
+    for (let i = 0; i < outArr.length; i++) {
+      encoded.writeInt16LE(outArr[i], i * 2);
     }
   }
 
@@ -1821,27 +2044,17 @@ export function injectOperatorAudioFrame(callId: string, pcm16kBuffer: Buffer): 
   state.liveMicRemainder =
     offset < combined.length ? Buffer.from(combined.subarray(offset)) : undefined;
 
-  // Keep mic queue tight (max 14 frames = 280ms) while absorbing browser 42ms chunk bursts smoothly
-  if (state.liveMicQueue.length > 14) {
-    state.liveMicQueue.splice(0, state.liveMicQueue.length - 8);
+  // Keep mic queue bounded (max 16 frames = 320ms); fade smoothly if trimming on extreme latency spike
+  if (state.liveMicQueue.length > 16) {
+    state.liveMicQueue.splice(0, state.liveMicQueue.length - 10);
+    if (state.liveMicQueue.length > 0) {
+      applyFrameFadeIn(state.liveMicQueue[0], codec, targetRate, state.liveMicLastSample || 0, 4);
+    }
   }
 
   if (!state.liveMicPacerTimer) {
-    state.liveMicPacerTimer = setInterval(() => {
-      if (state.transport.ended || !state.liveMicActive) {
-        clearLiveMicPacer(state);
-        return;
-      }
-      const nextFrame = state.liveMicQueue?.shift();
-      if (!nextFrame) return;
-      try {
-        state.hasSentAudio = true;
-        state.transport.sendAudioFrame(nextFrame);
-      } catch (err) {
-        console.error(`[Fonoster Live Mic] Failed sending mic frame for ${callId}:`, err);
-        clearLiveMicPacer(state);
-      }
-    }, 20);
+    state.liveMicNextFrameNs = process.hrtime.bigint();
+    scheduleLiveMicTick(callId, state);
   }
   return true;
 }
@@ -1865,9 +2078,11 @@ export async function sayOnFonosterCall(
   const interruptible = options?.interruptible ?? true;
 
   if (preempt) {
+    const shouldClear = state.holdMusicActive || state.isStreamingAudio;
     state.playbackEpoch += 1;
     state.holdMusicActive = false;
-    if (state.hasSentAudio) {
+    state.isStreamingAudio = false;
+    if (shouldClear && state.hasSentAudio) {
       try {
         state.transport.clearAudio();
       } catch {
@@ -1902,10 +2117,10 @@ export async function sayOnFonosterCall(
       `[Fonoster Audio] Streaming TTS callId=${callId} proto=${state.transport.protocol} engine=${synthesized.engine} voice=${synthesized.voice} cached=${synthesized.cached} codec=${synthesized.codec}/${synthesized.sampleRate}Hz duration=${synthesized.durationMs}ms frames=${totalFrames}`
     );
 
-    // Pre-buffer 4 frames (80ms) for smooth jitter-free playout, then pace steadily every 20ms
-    // using incremental non-bursting scheduling so a delayed timer tick NEVER floods Fonoster's jitter buffer!
-    const prebufferFrames = 4;
-    let nextFrameAt = Date.now();
+    // Calm 2-frame (40ms) initial lead + monotonic hrtime 20ms pacing that NEVER bursts catch-up packets!
+    const prebufferFrames = 2;
+    let lastFrameNs = process.hrtime.bigint();
+    state.isStreamingAudio = true;
 
     for (let i = 0; i < totalFrames; i++) {
       if (state.transport.ended || state.playbackEpoch !== myEpoch) {
@@ -1937,17 +2152,11 @@ export async function sayOnFonosterCall(
 
       if (i + 1 >= prebufferFrames) {
         if (i + 1 === prebufferFrames) {
-          nextFrameAt = Date.now() + frameMs;
+          lastFrameNs = process.hrtime.bigint();
+          await sleepMs(frameMs);
+          lastFrameNs += BigInt(frameMs) * 1_000_000n;
         } else {
-          nextFrameAt += frameMs;
-        }
-        const now = Date.now();
-        const waitMs = nextFrameAt - now;
-        if (waitMs > 1) {
-          await sleepMs(waitMs);
-        } else if (waitMs < -60) {
-          // Resync clock smoothly instead of burst-dumping frames into the SIP jitter buffer
-          nextFrameAt = now;
+          lastFrameNs = await paceNextFrameNs(lastFrameNs, frameMs);
         }
       }
     }
@@ -1966,11 +2175,16 @@ export async function sayOnFonosterCall(
 
     if (state.playbackEpoch === myEpoch) {
       state.isInterruptible = false;
+      state.isStreamingAudio = false;
     }
     return true;
   } catch (err) {
     console.error(`[Fonoster Audio] Raw TTS stream failed for ${callId}:`, err);
     return false;
+  } finally {
+    if (state.playbackEpoch === myEpoch) {
+      state.isStreamingAudio = false;
+    }
   }
 }
 
@@ -2192,7 +2406,7 @@ function handleDualProtocolSocket(ws: WebSocket, hooks: FonosterVoiceBridgeHooks
 
   const sendJson = (payload: Record<string, any>) => {
     if (ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify(payload));
+      ws.send(JSON.stringify(payload), { compress: false });
     }
   };
 
@@ -2283,7 +2497,7 @@ function handleDualProtocolSocket(ws: WebSocket, hooks: FonosterVoiceBridgeHooks
         }
         sendJson(payloadObj);
       } else {
-        ws.send(frame, { binary: true });
+        ws.send(frame, { binary: true, compress: false });
       }
     },
     clearAudio: () => {
@@ -2381,7 +2595,8 @@ function handleDualProtocolSocket(ws: WebSocket, hooks: FonosterVoiceBridgeHooks
       if (float16k.length > 0) {
         const pcm16Out = Buffer.allocUnsafe(float16k.length * 2);
         for (let i = 0; i < float16k.length; i++) {
-          const s = Math.tanh(float16k[i] * 1.25);
+          // Keep normal caller speech completely linear; gently soft-limit only loud peaks
+          const s = cleanSoftLimit(float16k[i] * 1.15, 0.68, 0.90);
           pcm16Out.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(s * 32767))), i * 2);
         }
         broadcastMonitorAudio(activeSessionObj.id, pcm16Out, 1.0);
